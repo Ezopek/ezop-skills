@@ -5,7 +5,7 @@ description: "Use when designing, building, reshaping or reviewing any user inte
 
 # UI/UX playbook
 
-The one standard for designing and building user interfaces, for an assistant and for designer and engineer agents. Web first, terminal briefly. It plays the role for UI that a minimal-diff policy plays for code: rules with numbers, each with its source in brackets, short enough to keep in context. Sources are paraphrased, never quoted.
+The one standard for designing and building user interfaces, for an assistant and for designer and engineer agents. Web first, terminal briefly. It plays the role for UI that a minimal-diff policy plays for code: rules with numbers, each with its source in brackets, short enough to keep in context. Sources are paraphrased, never quoted. Rules without a source tag are this playbook's own prescriptions.
 
 ## 0. How to use
 
@@ -20,7 +20,7 @@ Precedence: the task brief and the product's existing design system win; then th
 **Explicit overrides of the Vercel copy:**
 
 - Contrast threshold is WCAG 2.2 AA. Vercel's "prefer APCA over WCAG 2" is advisory only.
-- Spinner and indicator timing is the canonical 300 ms delay and 500 ms minimum of section 3, not Vercel's ranges (about 150-300 ms and 300-500 ms).
+- After a failed submit, focus goes to the error summary (GOV.UK), not to the first invalid field as the Vercel copy says.
 
 ## 1. Process and anti-generic design
 
@@ -46,7 +46,7 @@ Full text in [references/visual-direction.md](references/visual-direction.md). I
 Response-time limits (NN/g): about 0.1 s feels instant, 1 s keeps the flow of thought, 10 s is the limit of attention.
 
 1. The control that triggered an action changes state within 0.1 s. A pending button keeps its label and adds a spinner; it does not go blank or change width.
-2. A content-area indicator (spinner or skeleton) appears only after 300 ms. Once shown it stays at least 500 ms. Canonical values here. Context: Vercel gives ranges of about 150-300 ms and 300-500 ms; NN/g says under about 1 s needs no indicator; the `spin-delay` library defaults to 500 ms delay and 200 ms minimum.
+2. A content-area indicator (spinner or skeleton) appears only after 300 ms. Once shown it stays at least 500 ms. Canonical values here. Context: the full Vercel guidelines (README, not vendored here) give about 150-300 ms show-delay and about 300-500 ms minimum; NN/g says under about 1 s needs no indicator; the `spin-delay` library defaults to 500 ms delay and 200 ms minimum.
 3. On a filter, tab, sort or page change, keep the previous data visible, dimmed and marked as updating (for example `aria-busy`), instead of blanking to a skeleton. Examples: React `useTransition`; TanStack Query `placeholderData: keepPreviousData`.
 4. Skeletons mirror the final content and layout. Use a skeleton for a whole first page load (NN/g); a spinner with a text for waits of about 2-10 s (NN/g); from 10 s a progress bar with a way to cancel (NN/g).
 5. A skeleton never replaces a progress bar for uploads and submissions: those show real progress.
@@ -121,7 +121,7 @@ Everything above about hierarchy, text, loading and accessibility still holds; t
 
 - The first response appears within 100 ms. If work takes longer, print a line that says what is happening.
 - Spinners and progress bars only when the stream is a TTY; plain lines otherwise (pipes, CI, logs).
-- Colour is off when `NO_COLOR` is set, when `TERM=dumb`, or with `--no-color`, and is decided per stream (stdout and stderr separately).
+- Colour is off when `NO_COLOR` is set to a non-empty value, when `TERM=dumb`, or with `--no-color`; an explicit `--color` flag or user config may turn it back on. Decide per stream (stdout and stderr separately).
 - Errors are written for humans: what failed and how to fix it, the most important line last. Where logs are hidden, show them on failure.
 - Loading follows section 3 without skeletons: no flicker, no output that rewrites itself in a non-TTY.
 - Accessibility means never colour alone (add a word or symbol) and a no-animation mode.
@@ -146,4 +146,4 @@ For the designer and the engineer. Answer each yes or no; a no needs a fix or a 
 14. Are all strings in translation files, with correct plurals, expansion room and `Intl` formatting?
 15. Is stored multilingual content one source field plus translations, with a visible missing-translation state?
 16. For a terminal: are TTY, `NO_COLOR` and non-TTY output handled, and does the first output appear within 100 ms?
-17. Does the detailed Vercel checklist show no unresolved MUST item?
+17. Does the detailed Vercel checklist show no unresolved MUST item (the overrides in section 0 win)?
