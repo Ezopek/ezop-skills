@@ -14,6 +14,7 @@ A small, growing collection of portable agent skills. Each skill is a folder wit
 | [context-continuity](context-continuity/) | After a context compaction or a resumed session: re-read the work's real sources before acting, and never repeat a side effect you cannot see | Nothing |
 | [security-audit](security-audit/) | Full security audit of a codebase with independently verified findings; vendored from Cloudflare (MIT) | A client with parallel subagents; Node.js for its two validators |
 | [operator-pages](operator-pages/) | A decision page or a status page for the operator, published as a private Artifact from a fixed HTML template where only the data changes | A client with the `Artifact` tool (Claude Code) |
+| [ui-ux-playbook](ui-ux-playbook/) | One standard for designing and building user interfaces, web first and terminal briefly: numbered rules with sources; vendors the Vercel Web Interface Guidelines (MIT) and an adapted Anthropic frontend-design (Apache-2.0) | Nothing |
 
 Each skill is independent: install only the folders you want. The two 3D skills split ownership (geometry versus printing) and say what to do when the other is not installed. None requires a particular client, a private service or a specific CAD tool.
 
@@ -97,6 +98,16 @@ For an assistant that gives one operator bigger decisions and long status lists.
 - **Honest labels.** Every option and decision has a short name instead of a bare code, and reversibility is always a word plus a colour.
 
 The template wording is Polish. It needs the `Artifact` tool to publish; without it the skill falls back to chat. Chat-reply length and structure are not part of it.
+
+### ui-ux-playbook
+
+The single standard for designing and building user interfaces, for an assistant and for designer and engineer agents. It does for UI what a minimal-diff policy does for code: short rules with numbers and an inline source for each, small enough to stay in context. The task brief and the product's own design system always win over it.
+
+- **`SKILL.md`** holds the standard: process and anti-generic design, layout consistency across pages, loading without flicker (a 300 ms delay and a 500 ms minimum for indicators, previous data kept on filter changes), motion, a WCAG 2.2 AA accessibility floor, forms and errors, filters and navigation, interface text, multilingual UI, a short terminal section and a hand-off checklist. It lists the explicit overrides of the vendored Vercel text.
+- **Two vendored upstream texts**, each with its licence and pinned commit in `UPSTREAM.md`: the Vercel Web Interface Guidelines, byte for byte (MIT), and an adaptation of Anthropic's `frontend-design` (Apache-2.0, with a change notice at the top of the file).
+- It treats review-style design skills (critique, accessibility review, UX copy, handoff) as tools, not rules, and replaces `frontend-design` as the trigger for UI work.
+
+No scripts, hooks or network access; guidance only.
 
 ## Installation and updates
 

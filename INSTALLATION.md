@@ -18,6 +18,7 @@ The unit to install is a single skill folder (each contains `SKILL.md`). Copy on
 - `context-continuity/` (acting safely after a context compaction or a resumed session)
 - `security-audit/` (full security audit of a codebase; vendored from Cloudflare)
 - `operator-pages/` (decision and status pages as private Artifacts from fixed HTML templates; needs the `Artifact` tool)
+- `ui-ux-playbook/` (standard for designing and building user interfaces; vendors two upstream texts)
 
 The two 3D skills point at each other for the other half of the work, but each states what to do when its sibling is absent, so installing one is fine. Copy a whole folder including its `references/`, `scripts/`, `templates/` and `assets/`: the entry file links to them, and a partial copy leaves broken links. Do not install the repository's `scripts/` or `tests/` directories as skills; they are maintainer tooling for this source tree.
 
@@ -47,6 +48,7 @@ Notes by skill:
 - **context-continuity** is guidance only and has no scripts or dependencies.
 - **security-audit** needs a client that runs parallel subagents, and Node.js for its two validators. The validators only read the file they are given. The upstream MIT license text and the pinned source commit are in `security-audit/UPSTREAM.md`. The skill executes the audited target's code only inside an OS-enforced sandbox. Without one, those leads stay `needs_validation`.
 - **operator-pages** has no scripts and installs no dependencies; its two templates and two example data files must stay in the folder next to `SKILL.md`, because the assistant copies a template from there. It publishes with the `Artifact` tool, so it is useful only in a client that has it (Claude Code). The templates load nothing from the network and the wording on the pages is Polish.
+- **ui-ux-playbook** is guidance only and has no scripts or dependencies. Keep the whole folder: `SKILL.md` links to its two references, two licence texts and `UPSTREAM.md`. If you also have Anthropic's `frontend-design` skill installed, remove it or expect two overlapping triggers, because this skill carries an adapted copy of its content.
 - Client-specific features such as invoking a skill by name, automatic activation, or which frontmatter fields are honoured differ by client and version; check the client's documentation.
 
 ## Update and sync
