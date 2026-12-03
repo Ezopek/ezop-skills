@@ -39,6 +39,7 @@ Full text in [references/visual-direction.md](references/visual-direction.md). I
 - Fixed content width and grid per template. Spacing and sizes come from a token scale (for example a 4 px base: 4, 8, 12, 16, 24, 32, 48); no ad-hoc values.
 - Primary actions sit in a fixed position (for example top right of the header, or the form's bottom edge); destructive actions are visually and spatially separate.
 - Reserve space for content that loads, so nothing shifts: explicit image sizes, skeletons of final size. Target Cumulative Layout Shift at or below 0.1 (web.dev Core Web Vitals; Vercel).
+- CSS that is not Baseline is progressive enhancement behind `@supports`, and the design must look right without it. Example: `corner-shape: squircle` for continuous corners is Chromium only (MDN), so plain `border-radius` must already look right.
 - Hierarchy, spacing and colour follow the spirit of the book Refactoring UI: build hierarchy with size, weight and colour together instead of size alone; start with more white space than looks needed and tighten; use a limited scale for type, spacing and shadow; use few greys and a few colour shades chosen up front; do not put grey text on a coloured background.
 
 ## 3. Perceived performance and loading without flicker
@@ -96,6 +97,7 @@ This is the floor, including contrast, not a stretch goal.
 - Show the result count, and say so when the filter produces nothing, with a way to clear it.
 - Mark the current location in navigation (`aria-current`), and keep the navigation in the same place on every page.
 - Limit how many choices are visible at once; more choices slow decisions (Hick's law). Group or collapse the long tail.
+- Hover-opened submenus, navigation flyouts and hover cards meet WCAG 1.4.13 (AA): Esc dismisses them, the pointer can move onto them, and they stay until the pointer leaves or they are dismissed. Keep them open while the pointer travels toward them with a pointer-intent area (Floating UI `safePolygon`, Ariakit hover intent) instead of a long close delay, and use a short open delay (about 150 ms, Ariakit's menu default) so passing over a trigger does not open it. Anything that opens on hover also opens on click or tap and from the keyboard, since touch has no hover.
 
 ## 8. Interface text
 
@@ -137,7 +139,7 @@ For the designer and the engineer. Answer each yes or no; a no needs a fix or a 
 5. Does the triggering control react within 0.1 s, and does a content indicator wait 300 ms and then stay 500 ms?
 6. When a filter, tab or page changes, does the old data stay visible and marked as updating?
 7. Does motion show only what changed, within the durations of section 4, and honour `prefers-reduced-motion`?
-8. Does the screen meet WCAG 2.2 AA: contrast, focus, 24 px targets (44 px on touch), keyboard, labels, `lang`, not colour alone?
+8. Does the screen meet WCAG 2.2 AA: contrast, focus, 24 px targets (44 px on touch), keyboard, labels, `lang`, not colour alone, and hover content per 1.4.13?
 9. Is there an alternative to every drag gesture?
 10. Are forms validated on submit, with messages next to fields, a focused error summary, an "Error:" title and the entered data kept?
 11. Do filter, tab and pagination state live in the URL, with active filters as chips, "Clear all" and a result count?
