@@ -31,6 +31,7 @@ Full text in [references/visual-direction.md](references/visual-direction.md). I
 3. Know the tells of generic AI-generated design and do not spend free choices on them: cream background with terracotta accent; near-black with one acid accent; the SaaS-card kit (identical rounded cards, one radius, same soft shadow, gradient washes); an all-caps tracked eyebrow above every heading; `→` appended to buttons and links; 01/02/03 numbering on things that are not a sequence; a fade-up entrance on every section.
 4. Be distinctive where the brief leaves freedom. For tools, admin panels and data-heavy screens clarity and consistency come first; spend boldness in one place.
 5. The brief's own words win, including when it asks for one of the tells.
+6. Small craft details carry much of the feel; spend them deliberately. Example: continuous (squircle) corners with `corner-shape: squircle` on top of `border-radius`. A detail that is not Baseline yet (MDN) is progressive enhancement behind `@supports`; the design must look right without it.
 
 ## 2. Layout consistency across pages
 
@@ -39,7 +40,6 @@ Full text in [references/visual-direction.md](references/visual-direction.md). I
 - Fixed content width and grid per template. Spacing and sizes come from a token scale (for example a 4 px base: 4, 8, 12, 16, 24, 32, 48); no ad-hoc values.
 - Primary actions sit in a fixed position (for example top right of the header, or the form's bottom edge); destructive actions are visually and spatially separate.
 - Reserve space for content that loads, so nothing shifts: explicit image sizes, skeletons of final size. Target Cumulative Layout Shift at or below 0.1 (web.dev Core Web Vitals; Vercel).
-- CSS that is not Baseline is progressive enhancement behind `@supports`, and the design must look right without it. Example: `corner-shape: squircle` for continuous corners is not Baseline yet (MDN), so plain `border-radius` must already look right.
 - Hierarchy, spacing and colour follow the spirit of the book Refactoring UI: build hierarchy with size, weight and colour together instead of size alone; start with more white space than looks needed and tighten; use a limited scale for type, spacing and shadow; use few greys and a few colour shades chosen up front; do not put grey text on a coloured background.
 
 ## 3. Perceived performance and loading without flicker
