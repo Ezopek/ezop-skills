@@ -31,6 +31,7 @@ Full text in [references/visual-direction.md](references/visual-direction.md). I
 3. Know the tells of generic AI-generated design and do not spend free choices on them: cream background with terracotta accent; near-black with one acid accent; the SaaS-card kit (identical rounded cards, one radius, same soft shadow, gradient washes); an all-caps tracked eyebrow above every heading; `→` appended to buttons and links; 01/02/03 numbering on things that are not a sequence; a fade-up entrance on every section.
 4. Be distinctive where the brief leaves freedom. For tools, admin panels and data-heavy screens clarity and consistency come first; spend boldness in one place.
 5. The brief's own words win, including when it asks for one of the tells.
+6. Small craft details carry much of the feel; spend them deliberately. Example: continuous (squircle) corners with `corner-shape: squircle` on top of `border-radius`. A detail that is not Baseline yet (MDN) is progressive enhancement behind `@supports`; the design must look right without it.
 
 ## 2. Layout consistency across pages
 
@@ -96,6 +97,7 @@ This is the floor, including contrast, not a stretch goal.
 - Show the result count, and say so when the filter produces nothing, with a way to clear it.
 - Mark the current location in navigation (`aria-current`), and keep the navigation in the same place on every page.
 - Limit how many choices are visible at once; more choices slow decisions (Hick's law). Group or collapse the long tail.
+- Hover-opened submenus, navigation flyouts and hover cards meet WCAG 1.4.13 (AA): Esc dismisses them, the pointer can move onto them, and they stay until both hover and keyboard focus have left them, or they are dismissed. Keep them open while the pointer travels toward them with a pointer-intent area (Floating UI `safePolygon`, Ariakit hover intent) instead of a long close delay, and use a short open delay (about 150 ms, Ariakit's menu default) so passing over a trigger does not open it. Anything that opens on hover also opens on click or tap and from the keyboard, since touch has no hover.
 
 ## 8. Interface text
 
@@ -137,7 +139,7 @@ For the designer and the engineer. Answer each yes or no; a no needs a fix or a 
 5. Does the triggering control react within 0.1 s, and does a content indicator wait 300 ms and then stay 500 ms?
 6. When a filter, tab or page changes, does the old data stay visible and marked as updating?
 7. Does motion show only what changed, within the durations of section 4, and honour `prefers-reduced-motion`?
-8. Does the screen meet WCAG 2.2 AA: contrast, focus, 24 px targets (44 px on touch), keyboard, labels, `lang`, not colour alone?
+8. Does the screen meet WCAG 2.2 AA: contrast, focus, 24 px targets (44 px on touch), keyboard, labels, `lang`, not colour alone, and hover content per 1.4.13?
 9. Is there an alternative to every drag gesture?
 10. Are forms validated on submit, with messages next to fields, a focused error summary, an "Error:" title and the entered data kept?
 11. Do filter, tab and pagination state live in the URL, with active filters as chips, "Clear all" and a result count?
