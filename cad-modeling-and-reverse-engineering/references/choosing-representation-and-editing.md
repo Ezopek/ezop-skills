@@ -16,7 +16,7 @@ If someone says "edit this STL" and a native or STEP source exists or can be fou
 
 ## 2. Choosing the tool (no absolute default)
 
-- **ScanRuler** (optional, live connector): suited to a physical part or scan, a parametric B-rep held in a saved project with measured deviation against the scan, or STEP plus editable project plus mesh from one source. Scan work needs a connected page session (`scanruler-workflow.md`). It is not a converter: it does not turn an arbitrary mesh or STEP into history automatically.
+- **ScanRuler** (optional, live connector; when to prefer it: `SKILL.md` core rule 2): suited to analysing or adapting an existing mesh, a physical part or scan, a parametric B-rep held in a saved project with measured deviation against the scan, or STEP plus editable project plus mesh from one source. Scan work needs a connected page session (`scanruler-workflow.md`). It is not a converter: it does not turn an arbitrary mesh or STEP into history automatically.
 - **CadQuery:** scripted, reproducible, parametric B-rep with STEP and STL export; good for fully numeric designs, asymmetric or tapered containers and fit-coupon families.
 - **OpenSCAD:** fast CSG for simple prismatic, gear or thread-like parts and quick previews; exports meshes, not a B-rep STEP.
 - **FreeCAD:** scripting and GUI B-rep modelling and import/export; distinguish headless from GUI capabilities and check the installed version's API before relying on examples.
