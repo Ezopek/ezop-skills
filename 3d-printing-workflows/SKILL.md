@@ -11,7 +11,7 @@ metadata:
 
 Owns **printing**: slicer settings and semantics, nozzle, flow and material choices, calibration, supports and multicolour behaviour, G-code and 3MF *print* diagnostics, filament storage and inventory, and printer operation.
 
-**Geometry is not here.** CAD design, native STL/STEP/3MF geometry editing, standalone 3MF archive mesh or paint repair (editing the file's own data outside a slicer), creating or positioning new solids, reverse engineering from samples or scans, and fit and printable-design gates belong to a geometry workflow. Colouring or support-painting done in a slicer UI is different: it is print-side tool assignment and stays here. If a skill named `cad-modeling-and-reverse-engineering` is installed, use it; otherwise say what geometry work is needed and keep to the printing side.
+**Geometry is not here.** CAD design, native STL/STEP/3MF geometry editing, standalone 3MF archive mesh or paint repair (editing the file's own data outside a slicer), creating or positioning new solids, reverse engineering from samples or scans, and fit and printable-design gates belong to a geometry workflow. So does the geometry analysis behind a print problem whose cause depends on the part (overhang, wall thickness, contact area, sections); the printing side then judges settings, material and supports. Colouring or support-painting done in a slicer UI is different: it is print-side tool assignment and stays here. If a skill named `cad-modeling-and-reverse-engineering` is installed, use it; otherwise say what geometry work is needed and keep to the printing side.
 
 ## Response style
 

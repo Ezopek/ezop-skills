@@ -1,6 +1,6 @@
 ---
 name: cad-modeling-and-reverse-engineering
-description: "Use when designing, editing or reverse-engineering 3D-printable geometry: CAD source, STEP, STL or project 3MF (including painted or multi-part files), measuring a physical part or scan, or checking fit, clearance and retention. Covers geometry only, not slicer settings or printer operation."
+description: "Use when designing, analysing, editing or reverse-engineering 3D-printable geometry: CAD source, STEP, STL or project 3MF (including painted or multi-part files), measuring a physical part or scan, or checking fit, clearance and retention. Covers geometry only, not slicer settings or printer operation."
 compatibility: "Client-neutral guidance. The two bundled scripts need Python 3 (standard library only). Optional tools named in references: CadQuery, OpenSCAD, FreeCAD, ScanRuler, a slicer command line. None is mandatory."
 metadata:
   scope: "geometry, 3MF project integrity, fit"
@@ -24,7 +24,7 @@ Slicer settings, materials, supports, calibration and printer operation belong t
 | Printable design, tolerance, export and readback gates | `references/design-and-fit-gates.md` |
 | Holder, insert, cradle, clip: clearance and retention | `references/fit-clearance-and-retention.md` |
 | Measure and rebuild a part from a sample (caps, threads, gears) | `references/physical-reverse-engineering.md` |
-| Physical part or scan with a live ScanRuler session | `references/scanruler-workflow.md` |
+| Physical part or scan, or analysing or adapting an existing mesh, with a live ScanRuler session | `references/scanruler-workflow.md` |
 | Logo or artwork to geometry | `references/logo-artwork-to-geometry.md` |
 | Parametric insert prototyping, or preparing a model for public release | `references/parametric-prototyping-and-release.md` |
 | A video or tip that claims a modelling technique | Use the intake procedure in the printing skill if installed; otherwise treat the claim as a candidate and test it on a copy |
@@ -32,7 +32,7 @@ Slicer settings, materials, supports, calibration and printer operation belong t
 ## Core rules (always on)
 
 1. **Representation first.** Native editable source or STEP B-rep beats a mesh. A triangle mesh cannot return original history or exact surface types, so large or fit-critical changes mean re-modelling from fitted measurements, not patching facets. A project 3MF is a container with paint, parts, transforms and metadata, not just a mesh.
-2. **Tool choice is not fixed.** Choose by input representation, deliverable and what is reachable. ScanRuler suits physical parts, scans and saved parametric projects; CadQuery, OpenSCAD and FreeCAD suit scripted or numeric designs. Keep one source of truth for the final geometry and record which it is.
+2. **Tool choice is not fixed.** Choose by input representation, deliverable and what is reachable. When a ScanRuler connector is reachable, it is the first choice for understanding or adapting existing geometry (mesh, project 3MF geometry, scan): sections, overhang or draft, wall thickness, cuts, Booleans, offsets and shells, with pictures the operator can see. CadQuery, OpenSCAD and FreeCAD still suit scripted or numeric new designs. If no page can connect, fall back to bounded scripts (respect the Hard safeguards) and say so in the report. Keep one source of truth for the final geometry and record which it is.
 3. **Never modify originals.** Edit a named sibling; record SHA-256 of source and output; diff outside the intended edit region.
 4. **Units and frames are explicit.** State units and the frame (local, assembled, plate, scan) with every number. Tools may display inches while their API uses millimetres and degrees.
 5. **Verify a feature geometrically before editing it.** Fit the actual faces and report centre, diameter, span and residual. Name parameters after the physical surface.

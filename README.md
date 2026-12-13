@@ -36,7 +36,7 @@ Describe your task in natural language. A client that supports skills can pick t
 
 ### cad-modeling-and-reverse-engineering
 
-Owns geometry. It routes by what you have (native source, STEP, STL, project 3MF, physical part or scan) and keeps the safeguards that are easy to lose: never edit an original, state units and frames, verify a feature before editing it, never flatten a painted or multi-part 3MF and call it a colour-preserving delivery, and keep kernel validity, export readback, slicer acceptance and physical fit as separate claims. ScanRuler is one optional tool among CadQuery, OpenSCAD, FreeCAD and mesh tools. Two helpers apply and verify reviewed whole-face paint relabels on a 3MF sibling. It gives starting points to test, not universal tolerances, and it does not promise that a printed part fits.
+Owns geometry. It routes by what you have (native source, STEP, STL, project 3MF, physical part or scan) and keeps the safeguards that are easy to lose: never edit an original, state units and frames, verify a feature before editing it, never flatten a painted or multi-part 3MF and call it a colour-preserving delivery, and keep kernel validity, export readback, slicer acceptance and physical fit as separate claims. ScanRuler is optional, but the first choice for understanding or adapting existing geometry when a connector is reachable; CadQuery, OpenSCAD and FreeCAD suit scripted new designs. Two helpers apply and verify reviewed whole-face paint relabels on a 3MF sibling. It gives starting points to test, not universal tolerances, and it does not promise that a printed part fits.
 
 ### 3d-printing-workflows
 

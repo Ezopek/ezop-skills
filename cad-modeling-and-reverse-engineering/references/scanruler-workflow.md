@@ -1,11 +1,11 @@
 # ScanRuler workflow for modelling and scan-to-CAD (optional capability)
 
-ScanRuler is one optional tool among numeric CAD and mesh tools; use it when it fits and is reachable (see `choosing-representation-and-editing.md`). This file is the safety and evidence frame for driving a ScanRuler session through whatever connector your client provides. It deliberately contains **no tool schemas or fixed call names**: names, fields and feature kinds change between app and connector versions, and clients expose connectors differently. ScanRuler's own guides are the authority for command shapes. Documentation-based; not an installation guide. Use the vendor's current documentation for setup and capabilities.
+ScanRuler is optional, but first choice for existing geometry when reachable (`SKILL.md` core rule 2; see also `choosing-representation-and-editing.md`). This file is the safety and evidence frame for driving a ScanRuler session through whatever connector your client provides. It deliberately contains **no tool schemas or fixed call names**: names, fields and feature kinds change between app and connector versions, and clients expose connectors differently. ScanRuler's own guides are the authority for command shapes. Documentation-based; not an installation guide. Use the vendor's current documentation for setup and capabilities.
 
 ## 0. Is it the right tool?
 
-- **Fits:** physical part or scan to parametric B-rep with measured deviation; modelling from numbers in a saved project; STEP, editable project and mesh from one source.
-- **Does not fit:** converting an arbitrary STL or STEP into feature history (nothing restores history); pure scripted parametric families (CadQuery is simpler); bulk mesh repair.
+- **Fits:** physical part or scan to parametric B-rep with measured deviation; analysing or adapting an existing mesh (sections, overhang or draft, wall thickness, cuts, Booleans, offsets, shells, hole filling, bounded mesh edits and export); modelling from numbers in a saved project; STEP, editable project and mesh from one source.
+- **Does not fit:** converting an arbitrary STL or STEP into feature history (nothing restores history); pure scripted parametric families (CadQuery is simpler). Mesh edits stay mesh edits: a mesh never regains feature history.
 - **Mode matters.** A *page* (browser) session can open scans and render views. A *headless* session (engine without a browser) has no scan, no viewport and no scan-open or render tools: it can build from numbers, hold parameters, check a body and read or write STEP and STL, but it **cannot qualify a scan reconstruction**. Treat headless results as "modelled from stated numbers", never "matches the scan".
 
 ## 1. Discover the live surface every session
