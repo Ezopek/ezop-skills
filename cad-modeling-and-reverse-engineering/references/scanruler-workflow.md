@@ -1,6 +1,6 @@
 # ScanRuler workflow for modelling and scan-to-CAD (optional capability)
 
-ScanRuler is optional, but first choice for existing geometry when reachable (`SKILL.md` core rule 2; see also `choosing-representation-and-editing.md`). This file is the safety and evidence frame for driving a ScanRuler session through whatever connector your client provides. It deliberately contains **no tool schemas or fixed call names**: names, fields and feature kinds change between app and connector versions, and clients expose connectors differently. ScanRuler's own guides are the authority for command shapes. Documentation-based; not an installation guide. Use the vendor's current documentation for setup and capabilities.
+ScanRuler is an optional tool; when to prefer it is set in `SKILL.md` core rule 2 (see also `choosing-representation-and-editing.md`). This file is the safety and evidence frame for driving a ScanRuler session through whatever connector your client provides. It deliberately contains **no tool schemas or fixed call names**: names, fields and feature kinds change between app and connector versions, and clients expose connectors differently. ScanRuler's own guides are the authority for command shapes. Documentation-based; not an installation guide. Use the vendor's current documentation for setup and capabilities.
 
 ## 0. Is it the right tool?
 
