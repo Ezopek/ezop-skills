@@ -1,6 +1,6 @@
 # Slicer semantics and evidence
 
-How to avoid confident wrong answers about slicer settings, and how to audit a project or G-code. Examples use OrcaSlicer 2.4.x behaviour; versions change, so re-verify.
+How to avoid confident wrong answers about slicer settings, and how to audit a project or G-code. Examples use OrcaSlicer 2.4.x behaviour; versions change, so re-verify. For plugins (OrcaSlicer 2.5 and later), see section 7 of `orca-support-interfaces-and-first-layer.md` before answering.
 
 ## 1. Verify what a setting does
 
