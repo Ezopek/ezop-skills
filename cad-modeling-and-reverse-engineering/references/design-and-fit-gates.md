@@ -31,6 +31,15 @@ When a deliberately chosen build orientation leaves a part poorly seated or free
 
 Inspiration: Slant 3D, [How to Design Better Support Fins for 3D Printing](https://www.youtube.com/watch?v=vnn4XeKQobs). Do not inherit its all-machine/material/scaling guarantees; [Arachne's feature-size and variable-width behaviour](https://help.prusa3d.com/article/arachne-perimeter-generator_352769) is one documented reason to verify the actual slice.
 
+### 1.2 Printed flexures: snap-fits and living hinges
+
+Both fail the same three ways: too much strain, flex across layer interfaces, a brittle material. Orient so the bend runs along the layers (see "Orient for the load path" above).
+
+- **Size a cantilever snap by strain, not by eye.** For a constant rectangular section, strain at the root is about 1.5 · t · y / L² (t root thickness, y deflection, L length; BASF Snap-Fit Design Manual, which adds a chart-based correction factor Q in the denominator, so this is a first estimate). Keep it below the allowable strain of the material, which is lower for a clip that opens repeatedly than for one that closes once.
+- **Levers that lower strain:** a longer arm, a thinner arm, a shallower catch (smaller y), an arm that tapers towards the tip (Bayer/Covestro "Snap-Fit Joints for Plastics"), and a generous fillet at the root, since a sharp root concentrates stress.
+- **Material:** brittle PLA tolerates the least strain; PETG or nylon suit clips that open repeatedly. Published allowable strains are for moulded plastics, not printed parts: take no number from them, and validate with a coupon in the target material and orientation.
+- **Living hinge:** the material decides most of the life (PLA fails after few cycles; PP, and to a lesser degree PETG, nylon or TPU, last far longer), so validate with a cycle coupon. Print it flat so the extrusion lines run across the fold, continuous from leaf to leaf. Make the web thin and wide, with generous transitions into the leaves and no sharp step at either side.
+
 ## 2. Tolerance and physical measurement
 
 - Measure the real object with the right instrument (calipers, not a ruler, for fits), repeat, note flexible or worn surfaces and record uncertainty next to each value. Prefer several samples.
