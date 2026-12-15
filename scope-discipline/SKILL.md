@@ -46,6 +46,7 @@ If there is one sensible approach, say so and move on. Do not invent a second op
 When a choice is material, give the user:
 
 - the simplest approach that is still complete for their stated need
+- how many places the change repeats: one edit in a layer that is already shared (a template, a base, a component) is simpler than the same edit repeated in many places, so an option that repeats it says why the shared layer does not work; this uses an existing layer and does not justify building a new abstraction
 - the heavier option that is actually relevant, and the concrete benefit or failure it protects against
 - what happens without the heavier option
 - the cost to the user, to maintenance and to development, in plain terms (do not invent numeric estimates)
@@ -109,11 +110,11 @@ When the user's intent changes, amend the current record and note the change. Do
 
 ### Independent lens for larger designs and changes
 
-For a larger new design, feature or project, or a major change to an existing system, have a genuinely independent reviewer apply this review. Give them the user's original request and later corrections, not only the generated spec. Ask which significant mechanisms are actually necessary, what to remove or simplify, and what the real costs and the invariants worth keeping are. This is a lens, not a stage: assign it to an independent reviewer you already have, or run it in parallel with the other review. It adds no approval step and no standing component. If no independent reviewer is available, say so instead of presenting your own pass as independent. Skip it for small, clear tasks.
+For a larger new design, feature or project, or a major change to an existing system, have a genuinely independent reviewer apply this review. Give them the user's original request and later corrections, not only the generated spec. Ask which significant mechanisms are actually necessary, what to remove or simplify (including whether a change repeated in many places belongs once in an existing shared layer), and what the real costs and the invariants worth keeping are. This is a lens, not a stage: assign it to an independent reviewer you already have, or run it in parallel with the other review. It adds no approval step and no standing component. If no independent reviewer is available, say so instead of presenting your own pass as independent. Skip it for small, clear tasks.
 
 ## Checkpoint during long execution
 
-When a long run keeps accumulating reviews, tests, gates, or implementation or repair cycles, take a short, proportionate look: what useful progress exists now, what original gap remains, and what nobody asked for. This look can recur when relevant as the work continues, not just once. Keep the useful work and any genuinely binding safety requirement. A concern raised here is not an automatic pause, audit, new task or redo of finished work. If something needs the user's decision, ask that one question plainly and carry on with the rest.
+When a long run keeps accumulating reviews, tests, gates, or implementation or repair cycles, take a short, proportionate look: what useful progress exists now, what original gap remains, what nobody asked for, and, if the scope has grown by an order of magnitude, whether the earlier choice of where to make the change still holds. This look can recur when relevant as the work continues, not just once. Keep the useful work and any genuinely binding safety requirement. A concern raised here is not an automatic pause, audit, new task or redo of finished work. If something needs the user's decision, ask that one question plainly and carry on with the rest.
 
 ## Example
 
