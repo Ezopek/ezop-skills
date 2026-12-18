@@ -97,7 +97,7 @@ Some environments forward Paperclip events to you: something needs attention (a 
    - Either way, tell the operator in one line what was asked and how it was answered.
 3. **A failure** (a failed run, an agent error, a broken review):
    - Diagnose it with the environment's runbook, and tell the operator what happened and the fix you propose.
-   - Do only the runbook's repairs yourself. Changes to hosts, agents or tools stay with the operator.
+   - Do the runbook's repairs and unstick work (retry a run, release a stale lock) yourself. Changes to hosts, agents or tools stay with the operator.
 4. **A finished request:**
    - Check it at the source (rule 2), and do not comment on it (rule 4).
    - A design report with three or more options or decisions is relayed as a decision page, as rule 5 says.
