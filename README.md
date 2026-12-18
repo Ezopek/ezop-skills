@@ -26,7 +26,7 @@ Keeps design and planning work tied to what you actually asked for. It targets t
 - **Real alternatives only.** When a choice is material, you get the simplest complete approach, the heavier option that is actually relevant, what each costs, a recommendation, and whether the heavier one can be added later.
 - **Small tasks stay fast.** A clear, small task is simply done: no interview, no design file, no extra approval step.
 - **Review against intent.** Plans and diffs are checked against your original request: what is missing, what was added unasked, and what could go without losing a required guarantee.
-- **Safety stays.** Existing policies, data-loss prevention, input validation and necessary security remain in force. This is not a ban on locks or approvals, only on adding them without a reason.
+- **Safety stays.** Existing policies, data-loss prevention, input validation and security that a law, a provider or the user requires remain in force. This is not a ban on locks or approvals, only on adding them without a reason.
 
 The skill is guidance that lowers risk. It does not enforce anything.
 
