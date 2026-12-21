@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Completeness gate for a filled operator page (decision or status), run before publishing.
+
+Usage: python3 -I check_page.py FILE.html
+Reads the working file, never the network. Prints one line per finding and exits 1 on any ERROR;
+WARNING and NOTE lines never change the exit status. The page itself does not validate its data:
+it only shows a gap as "brak danych". This script is the one place that decides whether the data is complete.
+"""
+import json
+import re
+import sys
+
+DEFAULT_TITLES = {"Decyzja do podjęcia", "Status prac"}
+ID_RE = re.compile(r"^[a-z0-9-]+$")
+UPDATED_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
+LEVELS = {"easy", "costly", "none", "unknown"}
+STATES = {"done", "doing", "blocked", "waiting"}
+NOTE_BYTES = 14 * 1024
+
+
+def _blank(v):
+    return v is None or (isinstance(v, str) and not v.strip()) or (isinstance(v, (list, dict)) and not v)
+
+
+def _urls(value, path, out):
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k == "url" and not _blank(v) and not (isinstance(v, str) and v.startswith("https://")):
+                out.append(f"{path}.url: a link must start with https://")
+            _urls(v, f"{path}.{k}", out)
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            _urls(v, f"{path}[{i}]", out)
+
+
+def _decision(d, n, out):
+    where = f"decisions[{n}]"
+    for key in ("id", "name", "question", "why"):
+        if _blank(d.get(key)):
+            out.append(("ERROR", f"{where}.{key}: missing"))
+    did = d.get("id")
+    if isinstance(did, str) and not ID_RE.match(did):
+        out.append(("ERROR", f"{where}.id: use lowercase letters, digits and hyphens"))
+    options = d.get("options") if isinstance(d.get("options"), list) else []
+    criteria = d.get("criteria") if isinstance(d.get("criteria"), list) else []
+    levels = [(o.get("undo") or {}).get("level") for o in options if isinstance(o, dict)]
+    full = bool(criteria) or any(lv != "easy" for lv in levels)
+    if not 2 <= len(options) <= 5:
+        out.append(("ERROR", f"{where}.options: two to five options, found {len(options)}"))
+    if full and not 2 <= len(criteria) <= 7:
+        out.append(("ERROR", f"{where}.criteria: a full decision needs two to seven criteria, found {len(criteria)}"))
+    if full and _blank(d.get("sources")):
+        out.append(("ERROR", f"{where}.sources: a full decision needs at least one source"))
+    seen = set()
+    for j, o in enumerate(options):
+        w = f"{where}.options[{j}]"
+        if not isinstance(o, dict):
+            out.append(("ERROR", f"{w}: not an object"))
+            continue
+        for key in ("id", "name", "then"):
+            if _blank(o.get(key)):
+                out.append(("ERROR", f"{w}.{key}: missing"))
+        if isinstance(o.get("id"), str):
+            if not ID_RE.match(o["id"]):
+                out.append(("ERROR", f"{w}.id: use lowercase letters, digits and hyphens"))
+            if o["id"] in seen:
+                out.append(("ERROR", f"{w}.id: duplicate in this decision"))
+            seen.add(o["id"])
+        undo = o.get("undo") if isinstance(o.get("undo"), dict) else {}
+        level = undo.get("level")
+        if level not in LEVELS:
+            out.append(("ERROR", f"{w}.undo.level: easy, costly, none or unknown"))
+        elif level == "unknown":
+            out.append(("WARNING", f"{w}.undo.level: unknown; find out how to go back or say so in unknown[]"))
+        if _blank(undo.get("how")) and (full or level != "easy"):
+            out.append(("ERROR", f"{w}.undo.how: missing"))
+        if full:
+            for key in ("what", "pros", "cons"):
+                if _blank(o.get(key)):
+                    out.append(("ERROR", f"{w}.{key}: missing"))
+            for key in ("pros", "cons"):
+                if isinstance(o.get(key), list) and len(o[key]) > 4:
+                    out.append(("ERROR", f"{w}.{key}: at most four"))
+            values = o.get("values")
+            if not isinstance(values, list) or len(values) != len(criteria):
+                out.append(("ERROR", f"{w}.values: one entry per criterion ({len(criteria)}), null when unknown"))
+    advice = d.get("advice") if isinstance(d.get("advice"), dict) else None
+    if advice is None:
+        out.append(("ERROR", f"{where}.advice: missing"))
+    else:
+        if advice.get("option") is not None and advice.get("option") not in seen:
+            out.append(("ERROR", f"{where}.advice.option: not an option id of this decision"))
+        if _blank(advice.get("why")):
+            out.append(("ERROR", f"{where}.advice.why: at least one reason"))
+    for key, fields in (("dropped", ("name", "why")), ("sources", ("label",))):
+        for k, item in enumerate(d.get(key) or []):
+            if not isinstance(item, dict) or any(_blank(item.get(f)) for f in fields):
+                out.append(("ERROR", f"{where}.{key}[{k}]: needs {', '.join(fields)}"))
+
+
+def _decision_page(data, out):
+    for key in ("lead", "reply"):
+        if _blank(data.get(key)):
+            out.append(("ERROR", f"{key}: missing"))
+    decisions = data.get("decisions") if isinstance(data.get("decisions"), list) else []
+    if not decisions:
+        out.append(("ERROR", "decisions: at least one"))
+    ids = {}
+    for n, d in enumerate(decisions):
+        if not isinstance(d, dict):
+            out.append(("ERROR", f"decisions[{n}]: not an object"))
+            continue
+        did = d.get("id") if isinstance(d.get("id"), str) else None
+        if did in ids:
+            out.append(("ERROR", f"decisions[{n}].id: duplicate"))
+        ids[did] = {o.get("id") for o in d.get("options") or [] if isinstance(o, dict) and isinstance(o.get("id"), str)}
+        _decision(d, n, out)
+    for k, link in enumerate(data.get("links") or []):
+        where = f"links[{k}]"
+        if not isinstance(link, dict) or link.get("kind") not in ("skips", "excludes") or _blank(link.get("text")):
+            out.append(("ERROR", f"{where}: needs kind (skips or excludes) and text"))
+            continue
+        want = 1 if link["kind"] == "skips" else 2
+        for side, size in (("if", 2), ("then", want)):
+            ref = link.get(side)
+            if not isinstance(ref, list) or len(ref) != size:
+                out.append(("ERROR", f"{where}.{side}: expected {size} ids"))
+            elif not all(isinstance(r, str) for r in ref) or ref[0] not in ids or (size == 2 and ref[1] not in ids[ref[0]]):
+                out.append(("ERROR", f"{where}.{side}: unknown decision or option id"))
+    for k, item in enumerate(data.get("assumed") or []):
+        if not isinstance(item, dict) or _blank(item.get("text")) or _blank(item.get("because")):
+            out.append(("ERROR", f"assumed[{k}]: needs text and because"))
+
+
+def _status_page(data, out):
+    for k, it in enumerate(data.get("items") or []):
+        where = f"items[{k}]"
+        if not isinstance(it, dict):
+            out.append(("ERROR", f"{where}: not an object"))
+            continue
+        for key in ("name", "state", "next", "who", "changed"):
+            if _blank(it.get(key)) and not (key == "next" and it.get("state") == "done"):
+                out.append(("ERROR", f"{where}.{key}: missing"))
+        if it.get("state") not in STATES:
+            out.append(("ERROR", f"{where}.state: done, doing, blocked or waiting"))
+
+
+def check(html):
+    """Returns a list of (level, message) findings for the filled page text."""
+    out = []
+    m = re.search(r'<script type="application/json" id="data">(.*?)</script>', html, re.S)
+    if not m:
+        return [("ERROR", "data block: not found")]
+    raw = m.group(1)
+    if "REPLACE_ME" in raw:
+        return [("ERROR", "data block: the placeholder is still there")]
+    title = re.search(r"<title>(.*?)</title>", html, re.S)
+    if not title or title.group(1).strip() in DEFAULT_TITLES:
+        out.append(("ERROR", "title: still the default; set two to four words, no colon"))
+    elif ":" in title.group(1):
+        out.append(("ERROR", "title: no colon"))
+    if "<" in raw:
+        out.append(("ERROR", "data block: contains a raw <; write it as \\u003c"))
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        return out + [("ERROR", f"data block: invalid JSON ({e})")]
+    if not isinstance(data, dict):
+        return out + [("ERROR", "data block: not an object")]
+    for key in ("title", "updated"):
+        if _blank(data.get(key)):
+            out.append(("ERROR", f"{key}: missing"))
+    if isinstance(data.get("updated"), str) and not UPDATED_RE.match(data["updated"]):
+        out.append(("ERROR", "updated: use YYYY-MM-DD HH:MM"))
+    urls = []
+    _urls(data, "", urls)
+    out += [("ERROR", u.lstrip(".")) for u in urls]
+    if "items" in data:
+        _status_page(data, out)
+    else:
+        _decision_page(data, out)
+    size = len(raw.encode("utf8"))
+    if size > NOTE_BYTES:
+        out.append(("NOTE", f"data block is {size // 1024} KB; informational only, nothing is capped"))
+    return out
+
+
+def main(argv):
+    if len(argv) != 2:
+        print("usage: check_page.py FILE.html", file=sys.stderr)
+        return 2
+    try:
+        with open(argv[1], encoding="utf8") as f:
+            findings = check(f.read())
+    except OSError as e:
+        print(f"cannot read {argv[1]}: {e.strerror}", file=sys.stderr)
+        return 2
+    for level, msg in findings:
+        print(f"{level} {msg}")
+    errors = sum(1 for lv, _ in findings if lv == "ERROR")
+    print(f"{errors} error(s)")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

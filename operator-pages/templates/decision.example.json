@@ -1,68 +1,132 @@
 {
   "title": "Kopie zapasowe",
   "updated": "2026-11-24 09:30",
-  "question": "Gdzie trzymać nocne kopie zapasowe? Od tego zależy, czy w piątek można wyłączyć stary dysk.",
-  "recommendation": {
-    "text": "Polecam drugi dysk w szafie plus kopię szyfrowaną w chmurze.",
-    "reasons": [
-      "Dysk odtwarza dane w minuty, a chmura chroni przed pożarem lub kradzieżą.",
-      "Miesięczny koszt to kilka złotych.",
-      "Każdą z dwóch części da się później wyłączyć osobno."
-    ]
-  },
-  "options": [
-    {
-      "name": "Tylko drugi dysk",
-      "what": "Nocna kopia na dysk w tej samej szafie.",
-      "gives": "Szybkie odtworzenie, zero kosztów miesięcznych.",
-      "costs": "Nie chroni przed pożarem ani kradzieżą.",
-      "changes": "Nic, poza wymianą dysku raz na kilka lat.",
-      "reversibility": "easy",
-      "ratings": ["minuty", "niska", "żadna"]
-    },
-    {
-      "name": "Dysk plus chmura",
-      "what": "Dysk w szafie i szyfrowana kopia w chmurze.",
-      "gives": "Szybkie odtworzenie i ochrona przed utratą całego miejsca.",
-      "costs": "Kilka złotych miesięcznie i klucz szyfrujący do przechowania.",
-      "changes": "Raz zapisujesz klucz szyfrujący w bezpiecznym miejscu.",
-      "reversibility": "costly",
-      "recommended": true,
-      "ratings": ["minuty", "niska", "pełna"]
-    },
-    {
-      "name": "Tylko chmura",
-      "what": "Wyłącznie szyfrowana kopia w chmurze.",
-      "gives": "Brak sprzętu do pilnowania.",
-      "costs": "Odtworzenie trwa godziny. Utrata klucza oznacza utratę kopii.",
-      "changes": "Ten sam klucz szyfrujący co wyżej, ale bez zapasu na dysku.",
-      "reversibility": "none",
-      "ratings": ["godziny", "średnia", "pełna"]
-    }
-  ],
-  "criteria": ["Czas odtworzenia", "Koszt", "Ochrona przed pożarem"],
+  "lead": "Gdzie trzymać nocne kopie zapasowe i jak je zabezpieczyć. Od odpowiedzi zależy, czy w piątek można wyłączyć stary dysk.",
+  "reply": "Kopie zapasowe",
   "decisions": [
     {
-      "name": "Wybór opcji",
-      "question": "Którą opcję wybierasz?",
-      "choices": ["Tylko drugi dysk", "Dysk plus chmura", "Tylko chmura"],
-      "advice": "Dysk plus chmura",
-      "otherwise": "Plan zmienia się tylko w części o chmurze."
+      "id": "miejsce",
+      "name": "Miejsce kopii",
+      "question": "Gdzie trzymać nocne kopie?",
+      "why": "Dziś kopia leży na tym samym dysku co dane, więc awaria dysku zabiera jedno i drugie. Konfiguracja nocnego zadania czeka na to, gdzie ma zapisywać.",
+      "background": [
+        "Dane do skopiowania zajmują około 400 GB i rosną o kilka GB miesięcznie.",
+        "Łącze domowe wysyła około 5 GB na godzinę."
+      ],
+      "criteria": ["Koszt miesięczny", "Odtworzenie całości", "Ochrona przed pożarem"],
+      "options": [
+        {
+          "id": "tylko-dysk",
+          "name": "Tylko drugi dysk",
+          "short": "Dysk",
+          "what": "Nocna kopia na drugi dysk w tej samej szafie.",
+          "values": ["0 zł", "ok. 1 godzina", "brak"],
+          "pros": ["Nic nie wychodzi z domu.", "Nie ma abonamentu."],
+          "cons": ["Pożar albo kradzież zabiera dane i kopię naraz."],
+          "then": "Kupujesz dysk, który kosztuje raz około 450 zł. Asystent podłącza go i ustawia nocne zadanie. Kopia działa od pierwszej nocy.",
+          "undo": { "level": "easy", "how": "Asystent wyłącza zadanie, a dysk można odsprzedać." },
+          "pick_if": "Zależy Ci na prostocie, a kopii poza domem nie potrzebujesz."
+        },
+        {
+          "id": "dysk-chmura",
+          "name": "Dysk plus chmura",
+          "short": "Dysk + chmura",
+          "what": "Dysk w szafie i szyfrowana kopia w chmurze.",
+          "values": ["ok. 8 zł", "ok. 1 godzina z dysku", "pełna"],
+          "pros": ["Dane przeżyją utratę całego mieszkania.", "Każdą z dwóch części można później wyłączyć osobno."],
+          "cons": ["Pierwsza kopia przez łącze domowe potrwa kilka dni."],
+          "then": "Kupujesz dysk, wybierasz dostawcę chmury i zapisujesz klucz szyfrujący. Asystent ustawia oba zadania i pilnuje pierwszej kopii w chmurze, która trwa około czterech dni.",
+          "undo": { "level": "costly", "how": "Chmurę można zamknąć w każdej chwili, ale kopia zostaje do skasowania, a przeniesienie do innego dostawcy to ponowne cztery dni wysyłania." },
+          "pick_if": "Chcesz, żeby dane przetrwały pożar albo kradzież, i akceptujesz kilka złotych miesięcznie."
+        },
+        {
+          "id": "tylko-chmura",
+          "name": "Tylko chmura",
+          "short": "Chmura",
+          "what": "Wyłącznie szyfrowana kopia w chmurze.",
+          "values": ["ok. 8 zł", "ok. 2 dni", "pełna"],
+          "pros": ["Brak sprzętu do pilnowania."],
+          "cons": ["Odtworzenie zależy od łącza.", "Utrata klucza oznacza utratę kopii."],
+          "then": "Wybierasz dostawcę i zapisujesz klucz szyfrujący, bez kupowania dysku. Asystent ustawia jedno zadanie i pilnuje pierwszej kopii.",
+          "undo": { "level": "none", "how": "Po wyłączeniu starego dysku nie ma drugiej kopii, do której można wrócić, a utraconego klucza nie da się odzyskać." },
+          "pick_if": "Nie chcesz trzymać w domu żadnego dodatkowego sprzętu."
+        }
+      ],
+      "advice": {
+        "option": "dysk-chmura",
+        "why": ["Odtworzenie z dysku trwa godzinę, a chmura chroni przed utratą całego miejsca.", "Koszt to około 8 zł miesięcznie, jak przy samej chmurze.", "Przy awarii jednej części druga nadal działa."]
+      },
+      "dropped": [{ "name": "Taśma", "why": "Wymaga napędu za kilka tysięcy złotych i ręcznej wymiany nośników." }],
+      "unknown": ["Dokładny miesięczny koszt chmury zależy od rozmiaru danych za rok."],
+      "sources": [{ "label": "Cennik dostawcy A, 2026-11-20", "url": "https://example.org/cennik-a" }]
     },
     {
+      "id": "dostawca",
+      "name": "Dostawca chmury",
+      "question": "U którego dostawcy trzymać kopię w chmurze?",
+      "why": "Kopia w chmurze wymaga konta u dostawcy. Wybór ustala cenę i miejsce, w którym leżą zaszyfrowane dane.",
+      "criteria": ["Koszt miesięczny przy 400 GB", "Lokalizacja danych", "Opłata za odtworzenie"],
+      "options": [
+        {
+          "id": "a",
+          "name": "Dostawca A",
+          "short": "A",
+          "what": "Magazyn obiektowy z płatnością za zajęte miejsce.",
+          "values": ["ok. 8 zł", "Unia Europejska", "brak opłaty"],
+          "pros": ["Najprostsza konfiguracja."],
+          "cons": ["Okres wypowiedzenia to miesiąc."],
+          "then": "Zakładasz konto i przekazujesz asystentowi klucz dostępu przez menedżer haseł. Asystent ustawia kopię i sprawdza odtworzenie jednego pliku.",
+          "undo": { "level": "easy", "how": "Zamykasz konto, a dane kasują się po miesiącu." },
+          "pick_if": "Chcesz najprostszej drogi i niskiej ceny."
+        },
+        {
+          "id": "b",
+          "name": "Dostawca B",
+          "short": "B",
+          "what": "Magazyn z niższą ceną za miejsce i opłatą za pobranie danych.",
+          "values": ["ok. 5 zł", "Stany Zjednoczone", null],
+          "pros": ["Najniższa cena za miejsce."],
+          "cons": ["Dane leżą poza Unią Europejską."],
+          "then": "Zakładasz konto i przekazujesz asystentowi klucz dostępu. Asystent ustawia kopię, ale nie zna kosztu odtworzenia, więc zanim ruszy pierwsza kopia, sprawdza cennik pobierania.",
+          "undo": { "level": "costly", "how": "Zamknięcie konta jest darmowe, ale pobranie danych przy przeprowadzce do innego dostawcy jest płatne." },
+          "pick_if": "Cena jest ważniejsza od miejsca przechowywania danych."
+        }
+      ],
+      "advice": { "option": "a", "why": ["Dane zostają w Unii Europejskiej.", "Nie ma opłaty za odtworzenie, której koszt jest u dostawcy B nieznany."] },
+      "unknown": ["Opłata za odtworzenie u dostawcy B: asystent sprawdzi w cenniku przed pierwszą kopią."],
+      "sources": [
+        { "label": "Cennik dostawcy A, 2026-11-20", "url": "https://example.org/cennik-a" },
+        { "label": "Cennik dostawcy B, 2026-11-20", "url": "https://example.org/cennik-b" }
+      ]
+    },
+    {
+      "id": "szyfrowanie",
       "name": "Szyfrowanie",
       "question": "Szyfrować kopię, zanim wyjdzie z domu?",
-      "choices": ["tak", "nie"],
-      "advice": "tak",
-      "otherwise": "Kopia w chmurze jest czytelna dla dostawcy."
+      "why": "Bez szyfrowania dostawca chmury może odczytać zawartość kopii.",
+      "options": [
+        { "id": "tak", "name": "Tak, szyfrujemy", "then": "Zapisujesz klucz szyfrujący w menedżerze haseł. Asystent szyfruje każdą kopię przed wysłaniem.", "undo": { "level": "easy" } },
+        { "id": "nie", "name": "Nie, bez szyfrowania", "then": "Kopia leży w chmurze w postaci czytelnej dla dostawcy. Nie potrzebujesz klucza.", "undo": { "level": "easy" } }
+      ],
+      "advice": { "option": "tak", "why": ["Klucz zapisany w menedżerze haseł kosztuje jedną minutę, a chroni całą kopię."] }
+    }
+  ],
+  "links": [
+    {
+      "kind": "excludes",
+      "if": ["szyfrowanie", "nie"],
+      "then": ["miejsce", "tylko-chmura"],
+      "text": "Bez szyfrowania kopia tylko w chmurze byłaby jedyną kopią czytelną dla dostawcy, więc ta opcja odpada."
     },
     {
-      "name": "Stary dysk",
-      "question": "Wyłączyć stary dysk w piątek?",
-      "choices": ["tak", "nie"],
-      "advice": "tak",
-      "otherwise": "Zostaje drugi punkt awarii i dalsze koszty prądu."
+      "kind": "skips",
+      "if": ["miejsce", "tylko-dysk"],
+      "then": ["dostawca"],
+      "text": "Przy samym dysku nic nie trafia do chmury, więc wybór dostawcy nie ma znaczenia."
     }
+  ],
+  "assumed": [
+    { "text": "Stary dysk wyłączamy w piątek.", "because": "Nowy dysk zajmuje jego zatokę w szafie, więc oba nie zmieszczą się naraz." }
   ],
   "steps": [
     { "who": "Ty", "text": "Zapisz klucz szyfrujący w menedżerze haseł.", "you": true },
@@ -73,10 +137,8 @@
     "Utrata klucza szyfrującego oznacza utratę kopii w chmurze.",
     "Pierwsza kopia przez łącze domowe potrwa kilka dni."
   ],
-  "unknowns": ["Dokładny miesięczny koszt zależy od rozmiaru danych."],
-  "reply": { "template": "Kopie zapasowe: {choices}" },
   "details": [
-    { "title": "Jak liczone są koszty", "text": "Rozmiar danych razy cena za gigabajt u wybranego dostawcy." }
+    { "title": "Jak liczone są koszty", "text": "Rozmiar danych razy cena za gigabajt u wybranego dostawcy, według cenników ze źródeł." }
   ],
   "link": { "label": "Pełna propozycja", "url": "https://example.org/propozycja" }
 }
