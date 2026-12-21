@@ -103,6 +103,7 @@ If one choice removes an option elsewhere or makes another decision pointless, w
 
 - `kind: "skips"`: when the option in `if` (`[decision id, option id]`) is selected, the decision in `then` (`[decision id]`) does not apply; the page marks it and writes "nie dotyczy" in the sentence.
 - `kind: "excludes"`: when the option in `if` is selected, the option in `then` (`[decision id, option id]`) cannot hold; the page marks that option and reports the conflict if both are selected. It does not disable anything.
+- A link may not start from a decision that another `skips` link can skip, because a skipped decision's default pick would still act; the checker rejects such chains.
 - `text`: one plain sentence, shown at both ends of the link. Anything softer than these two kinds belongs in the option's `then`.
 
 What to leave off: inventories, logs, test lists, file paths and the history of how you reached the conclusion, unless the choice depends on them; options added only to have more.

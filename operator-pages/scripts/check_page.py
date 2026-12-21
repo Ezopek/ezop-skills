@@ -34,19 +34,42 @@ def _urls(value, path, out):
 
 
 def _text(obj, key, where, out):
+    pre = f"{where}." if where else ""
     if not (isinstance(obj.get(key), str) and obj[key].strip()):
-        out.append(("ERROR", f"{where}.{key}: missing"))
+        out.append(("ERROR", f"{pre}{key}: missing"))
 
 
 def _texts(obj, key, where, out, required):
     """A list of non-blank text. Absent is an error only when required."""
+    pre = f"{where}." if where else ""
     v = obj.get(key)
-    if v is None and not required:
+    if not required and (v is None or v == []):
         return
     if _blank(v):
-        out.append(("ERROR", f"{where}.{key}: missing"))
+        out.append(("ERROR", f"{pre}{key}: missing"))
     elif not isinstance(v, list) or any(not (isinstance(i, str) and i.strip()) for i in v):
-        out.append(("ERROR", f"{where}.{key}: must be a list of text"))
+        out.append(("ERROR", f"{pre}{key}: must be a list of text"))
+
+
+def _items(obj, key, where, fields, out, required=False):
+    """A list of objects that each need the given non-blank text fields. Absent is an error only when required."""
+    pre = f"{where}." if where else ""
+    v = obj.get(key)
+    if not required and (v is None or v == []):
+        return []
+    if _blank(v):
+        out.append(("ERROR", f"{pre}{key}: missing"))
+        return []
+    if not isinstance(v, list):
+        out.append(("ERROR", f"{pre}{key}: must be a list"))
+        return []
+    for k, item in enumerate(v):
+        if not isinstance(item, dict):
+            out.append(("ERROR", f"{pre}{key}[{k}]: not an object"))
+        else:
+            for f in fields:
+                _text(item, f, f"{pre}{key}[{k}]", out)
+    return [i for i in v if isinstance(i, dict)]
 
 
 def _decision(d, n, out):
@@ -60,7 +83,8 @@ def _decision(d, n, out):
         out.append(("ERROR", f"{where}.id: use lowercase letters, digits and hyphens"))
     options = d.get("options") if isinstance(d.get("options"), list) else []
     criteria = d.get("criteria") if isinstance(d.get("criteria"), list) else []
-    levels = [(o.get("undo") or {}).get("level") for o in options if isinstance(o, dict)]
+    levels = [o["undo"].get("level") for o in options if isinstance(o, dict) and isinstance(o.get("undo"), dict)]
+    levels += ["missing"] * sum(1 for o in options if isinstance(o, dict) and not isinstance(o.get("undo"), dict))
     full = bool(criteria) or any(lv != "easy" for lv in levels)
     _texts(d, "criteria", where, out, False)
     if not 2 <= len(options) <= 5:
@@ -85,9 +109,11 @@ def _decision(d, n, out):
             if o["id"] in seen:
                 out.append(("ERROR", f"{w}.id: duplicate in this decision"))
             seen.add(o["id"])
+        if not isinstance(o.get("undo"), dict):
+            out.append(("ERROR", f"{w}.undo: must be an object with level and how"))
         undo = o.get("undo") if isinstance(o.get("undo"), dict) else {}
         level = undo.get("level")
-        if level not in LEVELS:
+        if not isinstance(level, str) or level not in LEVELS:
             out.append(("ERROR", f"{w}.undo.level: easy, costly, none or unknown"))
         elif level == "unknown":
             out.append(("WARNING", f"{w}.undo.level: unknown; find out how to go back or say so in unknown[]"))
@@ -107,22 +133,19 @@ def _decision(d, n, out):
     if advice is None:
         out.append(("ERROR", f"{where}.advice: missing"))
     else:
-        if advice.get("option") is not None and advice.get("option") not in seen:
+        if advice.get("option") is not None and not (isinstance(advice["option"], str) and advice["option"] in seen):
             out.append(("ERROR", f"{where}.advice.option: not an option id of this decision"))
         _texts(advice, "why", f"{where}.advice", out, True)
-    for key, fields in (("dropped", ("name", "why")), ("sources", ("label",))):
-        for k, item in enumerate(d.get(key) or []):
-            if not isinstance(item, dict) or any(_blank(item.get(f)) for f in fields):
-                out.append(("ERROR", f"{where}.{key}[{k}]: needs {', '.join(fields)}"))
+    _items(d, "dropped", where, ("name", "why"), out)
+    _items(d, "sources", where, ("label",), out)
 
 
 def _decision_page(data, out):
     for key in ("lead", "reply"):
-        if _blank(data.get(key)):
-            out.append(("ERROR", f"{key}: missing"))
+        _text(data, key, "", out)
     decisions = data.get("decisions") if isinstance(data.get("decisions"), list) else []
     if not decisions:
-        out.append(("ERROR", "decisions: at least one"))
+        out.append(("ERROR", "decisions: at least one, as a list"))
     ids = {}
     for n, d in enumerate(decisions):
         if not isinstance(d, dict):
@@ -131,27 +154,55 @@ def _decision_page(data, out):
         did = d.get("id") if isinstance(d.get("id"), str) else None
         if did in ids:
             out.append(("ERROR", f"decisions[{n}].id: duplicate"))
-        ids[did] = {o.get("id") for o in d.get("options") or [] if isinstance(o, dict) and isinstance(o.get("id"), str)}
+        opts = d.get("options") if isinstance(d.get("options"), list) else []
+        ids[did] = {o.get("id") for o in opts if isinstance(o, dict) and isinstance(o.get("id"), str)}
         _decision(d, n, out)
-    for k, link in enumerate(data.get("links") or []):
+    _items(data, "links", "", ("text",), out)
+    valid = []
+    for k, link in enumerate(data.get("links") if isinstance(data.get("links"), list) else []):
         where = f"links[{k}]"
-        if not isinstance(link, dict) or link.get("kind") not in ("skips", "excludes") or _blank(link.get("text")):
-            out.append(("ERROR", f"{where}: needs kind (skips or excludes) and text"))
+        if not isinstance(link, dict):
+            continue
+        if link.get("kind") not in ("skips", "excludes"):
+            out.append(("ERROR", f"{where}.kind: skips or excludes"))
             continue
         want = 1 if link["kind"] == "skips" else 2
+        ok = True
         for side, size in (("if", 2), ("then", want)):
             ref = link.get(side)
             if not isinstance(ref, list) or len(ref) != size:
                 out.append(("ERROR", f"{where}.{side}: expected {size} ids"))
+                ok = False
             elif not all(isinstance(r, str) for r in ref) or ref[0] not in ids or (size == 2 and ref[1] not in ids[ref[0]]):
                 out.append(("ERROR", f"{where}.{side}: unknown decision or option id"))
-    for k, item in enumerate(data.get("assumed") or []):
-        if not isinstance(item, dict) or _blank(item.get("text")) or _blank(item.get("because")):
-            out.append(("ERROR", f"assumed[{k}]: needs text and because"))
+                ok = False
+        if ok:
+            valid.append((k, link))
+    skipped = {link["then"][0] for _, link in valid if link["kind"] == "skips"}
+    for k, link in valid:
+        if link["if"][0] in skipped:
+            out.append(("ERROR", f"links[{k}].if: decision {link['if'][0]} can itself be skipped; a link may not start from a skippable decision"))
+    _items(data, "assumed", "", ("text", "because"), out)
+    _items(data, "steps", "", ("who", "text"), out)
+    for k, step in enumerate(data.get("steps") if isinstance(data.get("steps"), list) else []):
+        if isinstance(step, dict) and "you" in step and not isinstance(step["you"], bool):
+            out.append(("ERROR", f"steps[{k}].you: true or false"))
+    _items(data, "details", "", ("title", "text"), out)
+    _texts(data, "risks", "", out, False)
+    link = data.get("link")
+    if link is not None:
+        if not isinstance(link, dict):
+            out.append(("ERROR", "link: must be an object with label and url"))
+        else:
+            _text(link, "label", "link", out)
+            _text(link, "url", "link", out)
 
 
 def _status_page(data, out):
-    for k, it in enumerate(data.get("items") or []):
+    if not isinstance(data.get("items"), list):
+        out.append(("ERROR", "items: must be a list"))
+        return
+    for k, it in enumerate(data["items"]):
         where = f"items[{k}]"
         if not isinstance(it, dict):
             out.append(("ERROR", f"{where}: not an object"))
@@ -159,7 +210,7 @@ def _status_page(data, out):
         for key in ("name", "state", "next", "who", "changed"):
             if _blank(it.get(key)) and not (key == "next" and it.get("state") == "done"):
                 out.append(("ERROR", f"{where}.{key}: missing"))
-        if it.get("state") not in STATES:
+        if not isinstance(it.get("state"), str) or it["state"] not in STATES:
             out.append(("ERROR", f"{where}.state: done, doing, blocked or waiting"))
 
 
