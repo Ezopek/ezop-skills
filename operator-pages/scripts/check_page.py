@@ -33,11 +33,28 @@ def _urls(value, path, out):
             _urls(v, f"{path}[{i}]", out)
 
 
+def _text(obj, key, where, out):
+    if not (isinstance(obj.get(key), str) and obj[key].strip()):
+        out.append(("ERROR", f"{where}.{key}: missing"))
+
+
+def _texts(obj, key, where, out, required):
+    """A list of non-blank text. Absent is an error only when required."""
+    v = obj.get(key)
+    if v is None and not required:
+        return
+    if _blank(v):
+        out.append(("ERROR", f"{where}.{key}: missing"))
+    elif not isinstance(v, list) or any(not (isinstance(i, str) and i.strip()) for i in v):
+        out.append(("ERROR", f"{where}.{key}: must be a list of text"))
+
+
 def _decision(d, n, out):
     where = f"decisions[{n}]"
     for key in ("id", "name", "question", "why"):
-        if _blank(d.get(key)):
-            out.append(("ERROR", f"{where}.{key}: missing"))
+        _text(d, key, where, out)
+    for key in ("background", "unknown"):
+        _texts(d, key, where, out, False)
     did = d.get("id")
     if isinstance(did, str) and not ID_RE.match(did):
         out.append(("ERROR", f"{where}.id: use lowercase letters, digits and hyphens"))
@@ -45,6 +62,7 @@ def _decision(d, n, out):
     criteria = d.get("criteria") if isinstance(d.get("criteria"), list) else []
     levels = [(o.get("undo") or {}).get("level") for o in options if isinstance(o, dict)]
     full = bool(criteria) or any(lv != "easy" for lv in levels)
+    _texts(d, "criteria", where, out, False)
     if not 2 <= len(options) <= 5:
         out.append(("ERROR", f"{where}.options: two to five options, found {len(options)}"))
     if full and not 2 <= len(criteria) <= 7:
@@ -58,9 +76,10 @@ def _decision(d, n, out):
             out.append(("ERROR", f"{w}: not an object"))
             continue
         for key in ("id", "name", "then"):
-            if _blank(o.get(key)):
-                out.append(("ERROR", f"{w}.{key}: missing"))
+            _text(o, key, w, out)
         if isinstance(o.get("id"), str):
+            if o["id"] == "undecided":
+                out.append(("ERROR", f"{w}.id: undecided is reserved for the page's own row"))
             if not ID_RE.match(o["id"]):
                 out.append(("ERROR", f"{w}.id: use lowercase letters, digits and hyphens"))
             if o["id"] in seen:
@@ -72,26 +91,25 @@ def _decision(d, n, out):
             out.append(("ERROR", f"{w}.undo.level: easy, costly, none or unknown"))
         elif level == "unknown":
             out.append(("WARNING", f"{w}.undo.level: unknown; find out how to go back or say so in unknown[]"))
-        if _blank(undo.get("how")) and (full or level != "easy"):
+        if (full or level != "easy") and not (isinstance(undo.get("how"), str) and undo["how"].strip()):
             out.append(("ERROR", f"{w}.undo.how: missing"))
         if full:
-            for key in ("what", "pros", "cons"):
-                if _blank(o.get(key)):
-                    out.append(("ERROR", f"{w}.{key}: missing"))
+            for key in ("what", "pick_if"):
+                _text(o, key, w, out)
             for key in ("pros", "cons"):
+                _texts(o, key, w, out, True)
                 if isinstance(o.get(key), list) and len(o[key]) > 4:
                     out.append(("ERROR", f"{w}.{key}: at most four"))
             values = o.get("values")
-            if not isinstance(values, list) or len(values) != len(criteria):
-                out.append(("ERROR", f"{w}.values: one entry per criterion ({len(criteria)}), null when unknown"))
+            if not isinstance(values, list) or len(values) != len(criteria) or any(v is not None and not isinstance(v, str) for v in values):
+                out.append(("ERROR", f"{w}.values: one entry per criterion ({len(criteria)}), text or null when unknown"))
     advice = d.get("advice") if isinstance(d.get("advice"), dict) else None
     if advice is None:
         out.append(("ERROR", f"{where}.advice: missing"))
     else:
         if advice.get("option") is not None and advice.get("option") not in seen:
             out.append(("ERROR", f"{where}.advice.option: not an option id of this decision"))
-        if _blank(advice.get("why")):
-            out.append(("ERROR", f"{where}.advice.why: at least one reason"))
+        _texts(advice, "why", f"{where}.advice", out, True)
     for key, fields in (("dropped", ("name", "why")), ("sources", ("label",))):
         for k, item in enumerate(d.get(key) or []):
             if not isinstance(item, dict) or any(_blank(item.get(f)) for f in fields):
@@ -156,7 +174,7 @@ def check(html):
         return [("ERROR", "data block: the placeholder is still there")]
     title = re.search(r"<title>(.*?)</title>", html, re.S)
     if not title or title.group(1).strip() in DEFAULT_TITLES:
-        out.append(("ERROR", "title: still the default; set two to four words, no colon"))
+        out.append(("ERROR", "title: still the default; set a name for this page"))
     elif ":" in title.group(1):
         out.append(("ERROR", "title: no colon"))
     if "<" in raw:

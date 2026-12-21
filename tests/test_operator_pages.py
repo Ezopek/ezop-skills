@@ -251,7 +251,7 @@ class CheckPageTest(TmpCase):
 
     def test_unfilled_template_and_default_title_are_reported(self):
         self.assertEqual(self.errors(PAGES["decision"].read_text(encoding="utf8")), ["data block: the placeholder is still there"])
-        self.assertIn("title: still the default; set two to four words, no colon", self.errors(fill("decision", self.decision(), "Decyzja do podjęcia")))
+        self.assertIn("title: still the default; set a name for this page", self.errors(fill("decision", self.decision(), "Decyzja do podjęcia")))
 
     def test_raw_less_than_sign_and_bad_json_and_bad_links_are_reported(self):
         data = self.decision()
@@ -268,9 +268,18 @@ class CheckPageTest(TmpCase):
     def test_missing_and_inconsistent_fields_are_reported(self):
         cases = {
             "decisions[0].options[0].then: missing": lambda d: d["decisions"][0]["options"][0].pop("then"),
-            "decisions[0].options[1].values: one entry per criterion (3), null when unknown": lambda d: d["decisions"][0]["options"][1]["values"].pop(),
+            "decisions[0].options[1].values: one entry per criterion (3), text or null when unknown": lambda d: d["decisions"][0]["options"][1]["values"].pop(),
             "decisions[0].advice.option: not an option id of this decision": lambda d: d["decisions"][0]["advice"].update(option="nie-ma"),
-            "decisions[0].advice.why: at least one reason": lambda d: d["decisions"][0]["advice"].update(why=[]),
+            "decisions[0].advice.why: missing": lambda d: d["decisions"][0]["advice"].update(why=[]),
+            "decisions[0].advice.why: must be a list of text": lambda d: d["decisions"][0]["advice"].update(why="Jedna racja jako tekst."),
+            "decisions[0].options[0].pros: must be a list of text": lambda d: d["decisions"][0]["options"][0].update(pros="Jedna zaleta jako tekst."),
+            "decisions[0].options[1].cons: must be a list of text": lambda d: d["decisions"][0]["options"][1].update(cons=["ok", 5]),
+            "decisions[0].options[2].pick_if: missing": lambda d: d["decisions"][0]["options"][2].pop("pick_if"),
+            "decisions[0].options[0].what: missing": lambda d: d["decisions"][0]["options"][0].update(what=["lista"]),
+            "decisions[1].criteria: must be a list of text": lambda d: d["decisions"][1].update(criteria="Cena"),
+            "decisions[2].unknown: must be a list of text": lambda d: d["decisions"][2].update(unknown="Nie wiadomo."),
+            "decisions[0].options[0].values: one entry per criterion (3), text or null when unknown": lambda d: d["decisions"][0]["options"][0].update(values="0 zł"),
+            "decisions[2].options[1].id: undecided is reserved for the page's own row": lambda d: d["decisions"][2]["options"][1].update(id="undecided"),
             "decisions[0].options[0].pros: missing": lambda d: d["decisions"][0]["options"][0].pop("pros"),
             "decisions[0].sources: a full decision needs at least one source": lambda d: d["decisions"][0].pop("sources"),
             "decisions[2].options[0].what: missing": lambda d: d["decisions"][2]["options"][0].update(undo={"level": "costly", "how": "x"}),
