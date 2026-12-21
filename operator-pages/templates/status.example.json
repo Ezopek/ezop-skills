@@ -8,6 +8,7 @@
       "next": "Zdecyduj, czy wyłączyć stary serwer w piątek.",
       "who": "Ty",
       "changed": "2026-11-24",
+      "group": "Serwery",
       "url": "https://example.org/serwer-plikow"
     },
     {
@@ -15,21 +16,24 @@
       "state": "doing",
       "next": "Przeniesienie skrzynek, 3 z 5 gotowe.",
       "who": "Asystent",
-      "changed": "2026-11-24"
+      "changed": "2026-11-24",
+      "group": "Usługi"
     },
     {
       "name": "Kopie zapasowe",
       "state": "blocked",
       "next": "Czeka na klucz szyfrujący.",
       "who": "Ty",
-      "changed": "2026-11-23"
+      "changed": "2026-11-23",
+      "group": "Usługi"
     },
     {
       "name": "Drukarka sieciowa",
       "state": "done",
       "next": "Nic do zrobienia.",
       "who": "Asystent",
-      "changed": "2026-11-22"
+      "changed": "2026-11-22",
+      "group": "Usługi"
     }
   ]
 }
