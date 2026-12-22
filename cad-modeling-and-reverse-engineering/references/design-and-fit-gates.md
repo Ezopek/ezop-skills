@@ -40,6 +40,17 @@ Both fail the same three ways: too much strain, flex across layer interfaces, a 
 - **Material:** brittle PLA tolerates the least strain; PETG or nylon suit clips that open repeatedly. Published allowable strains are for moulded plastics, not printed parts: take no number from them, and validate with a coupon in the target material and orientation.
 - **Living hinge:** the material decides most of the life (PLA fails after few cycles; PP, and to a lesser degree PETG, nylon or TPU, last far longer), so validate with a cycle coupon. Print it flat so the extrusion lines run across the fold, continuous from leaf to leaf. Make the web thin and wide, with generous transitions into the leaves and no sharp step at either side.
 
+### 1.3 Compliant press-fits: crush ribs and flex fins
+
+When a rigid part (bearing, magnet, pin, dowel) is pressed into a print, a plain round bore with tuned interference depends on the exact hole size, which shifts with printer, spool, material and orientation. A **candidate** alternative: make the bore a clearance fit and carry the grip on compliant features, then validate with a coupon.
+
+- **Two forms:** crush ribs (small axial ribs at the bore wall that deform as the part goes in) or thin cantilevered fins with a relief slot behind each, which flex outward. Both absorb hole-size variation, so the same model may fit more consistently across machines. That is not a guarantee.
+- **Orientation and parameters:** run ribs and fins along the bore axis with the axis vertical (along Z), so each prints as a continuous wall layer by layer. Keep count, tip interference, thickness, fin length and relief-slot width as explicit named parameters, and space them evenly so the part is centred.
+- **Thin features:** check the slicer layer preview that they survive; variable-width perimeter generators can drop or merge them (section 3, item 3).
+- **Validate:** print a coupon in the target material and orientation, changing one parameter at a time. Insertion force, holding grip and centring are separate results. Printed plastic relaxes and creeps, PLA especially, so grip after removing and reseating the part, after time or under heat is its own test. For axial load or heat, add a positive retention feature or adhesive rather than relying on the fins.
+
+Inspiration: Sovynx, [compliant fins for press-fit bearings](https://www.instagram.com/reel/DhLGLQ8gwiM/) (short video). Do not inherit its every-machine fit claim.
+
 ## 2. Tolerance and physical measurement
 
 - Measure the real object with the right instrument (calipers, not a ruler, for fits), repeat, note flexible or worn surfaces and record uncertainty next to each value. Prefer several samples.
