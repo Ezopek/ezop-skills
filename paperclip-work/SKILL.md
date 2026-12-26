@@ -1,6 +1,6 @@
 ---
 name: paperclip-work
-description: "Use when work needs coordination across sessions or agents and your environment runs such work in a Paperclip orchestrator: a code project or a multi-step change, research that ends in a decision, a plan for a host or infrastructure change, a multi-session project, or a project to onboard or migrate. Also use when asked to file, check, steer or follow up work in Paperclip, to relay the operator's decision to it, or to keep a product's record of direction and stages, and when a Paperclip event reaches you. Not for a question, a lookup or a small change you can finish and verify now, and not for agents that run inside Paperclip."
+description: "Use when work needs coordination across sessions or agents and your environment runs such work in a Paperclip orchestrator: a code project or a multi-step change, research that ends in a decision, a plan for a host or infrastructure change, a multi-session project, or a project to onboard or migrate. Also use when asked to file, check, steer or follow up work in Paperclip, to relay the operator's decision to it, or to keep a product's record of direction and stages, and when a Paperclip event reaches you. Not for a question or a lookup, for a small change you can finish and verify now outside the repositories whose work runs in Paperclip, or for agents that run inside Paperclip."
 ---
 
 # Paperclip work
@@ -13,8 +13,8 @@ This skill is guidance. It installs, schedules and enforces nothing, and it gran
 
 ## File it or do it
 
-- **Do it yourself:** a question, a lookup, or a small change you can finish and verify in this session.
-- **File it:** work that needs several sessions or agents, a plan and review, or decisions along the way.
+- **Do it yourself:** a question, a lookup, reading and diagnosing, or a small change you can finish and verify in this session outside the repositories whose work runs in Paperclip.
+- **File it:** work that needs several sessions or agents, a plan and review, or decisions along the way, and any code in a repository whose work runs in Paperclip, small fixes included, so its history stays in one place.
 - **Unsure:** ask the operator in one line, with your recommendation.
 - **Design before code:** work you file to Paperclip that changes how secrets are handled, authentication or a permission boundary goes in first as a `report` request, even when the fix looks obvious, and so does such a change that comes up inside an open request. State the need, not the mechanism, and give any proposal already made as input to be verified. The code request follows the operator's choice, quotes it and links the report.
 
