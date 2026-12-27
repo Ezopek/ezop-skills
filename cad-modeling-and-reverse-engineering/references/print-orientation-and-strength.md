@@ -29,16 +29,17 @@ Output goes to `<part>-strength/` beside the part, or `-o DIR`; the source is ne
 - A region is a `box` (two corners) and/or a `cylinder` with `axis`, optional `center` (a point on the axis), `r` `[from, to]` and `along` `[from, to]` measured from the centre. Both keys together mean their intersection. A flat face is a box of zero thickness. Regions grow by 0.6 voxel.
 - `set`: `fixed` (the direction as given), `either_sign` (also reversed), `any` (26 directions, no `direction` needed).
 - Loads in one case act together. Cases are alternatives; the worst counts.
-- `"around": {"axis": [0, 0, 1], "center": [0, 0, 0]}` on a case: the load may act at any angle about that axis. The script checks which turns leave part and clamps unchanged and solves the remaining load positions, so a part with little symmetry takes several times longer.
+- `"around": {"axis": [0, 0, 1], "center": [0, 0, 0]}` on a case: the load may act at any angle about that axis. The script checks which turns leave part and clamps unchanged and solves the remaining load positions, so a part with little symmetry takes several times longer. A turn counts as unchanged when at most 0.5 % of sampled surface points end up more than 0.1 mm off the part, and at most 0.5 % change between held and free; `report.md` names the symmetry used, so check it against the part: a detail smaller than that share goes unnoticed.
 - `print`: how the part is printed. Defaults, each overridable: `{"walls": 3, "line_mm": 0.42, "top_layers": 4, "bottom_layers": 4, "layer_mm": 0.2, "infill": 0.15, "infill_exponent": 1.5}`. `"solid": true` (at the top level) models plain solid plastic instead. Ask what the user really prints with.
 - `material`: a `type` (table below; PLA if omitted), or your own measured `X_MPa` (printed lying) and `Z_MPa` (printed standing). Only own values add an estimate to the report of how many times the stated loads the part holds (a multiple, not newtons: cases and loads can differ in size).
 
 ## Reading the result
 
 - Two figures per pose. **Times weaker, solid screen**: every candidate pose, as solid plastic. **Times weaker, with walls and infill**: only the listed poses, each voxelised in its own print frame. The choice, the STLs and the weak spots follow the second; act on it.
-- Poses within 1.15 count as equal: on a generated flanged hub the score moved by up to 6 % between voxel size h and h/2, and on a thin-walled real part a pose ratio moved by about 16 % between a too coarse and an adequate grid, slightly outside this band.
-- Offered, from the file's pose and the resting faces: the strongest, the one with the fewest supports, and one in between when it keeps most of both. **Keep as is** means the file's pose is in the equal band and needs no more support.
+- Poses within 1.15 count as equal: on a generated flanged hub the score moved by up to 5 % between voxel size h and h/2, and on a thin-walled real part a pose ratio moved by about 16 % between a too coarse and an adequate grid, slightly outside this band.
+- Offered, from the file's pose and the resting faces: the strongest, the one with the fewest supports, and one in between when it keeps most of both. **Keep as is** means the file's pose is within the equal band of the pose that would otherwise be advised and needs no more support: a gain inside the band never buys support.
 - A **tilted** pose never leads (unless no resting pose fits the bed). One clearly stronger than every resting pose is an extra row, `stronger if tilted`, with its STL and a sentence in the verdict. It has no face on the bed, needs feet or fins (`design-and-fit-gates.md`, section 1.1) and often much support, and its lead rests on a single peak that another way of measuring can erase. Consider it only if the corner cannot be reinforced.
+- The figures choose between poses and variants; they do not promise a load.
 - The score is the single worst point, so it follows stress concentrations. A sharp inside corner raises it; that is where printed parts start to split, but read the picture to see how local it is.
 - Support volume, contact area and height compare poses; they are not the slicer's numbers.
 - A warning "walls under-resolved, ranking only" means the budget forced less than two voxels across `wall_mm`.
@@ -57,9 +58,26 @@ Output goes to `<part>-strength/` beside the part, or `-o DIR`; the source is ne
 - Voxel grid of 8-node bricks with incompatible bending modes, one conjugate-gradient solve per load direction and position, smoothed-aggregation multigrid.
 - Voxel size `wall_mm / 3` while that stays under 150,000 elements, otherwise `/ 2`, otherwise `/ 1` with the warning above; `--h` overrides.
 - In both passes stress is fitted linearly over a 2 mm window around each voxel and read at the voxel corners, so bending reaches its surface value and single-voxel peaks are smoothed. Fixed and loaded zones, grown by 2 mm, are not scored.
-- For a build direction n: pull across layers is the tension part of n·S·n, shear is what remains of S·n; D(n) is the largest of `sqrt(pull² + shear²) / (Z/X)` and the largest principal tension. Candidates are the file's pose, stable resting faces and 306 directions on the sphere.
+- Each point is scored for a build direction n by the layer rule below; D(n) is the largest score. Candidates are the file's pose, stable resting faces and 306 directions on the sphere.
 - When a long stretch of the part is held by the clamp and carries nothing (a long hub gripped for most of its height), analyse a copy cut a few millimetres into the clamped zone: that allows finer voxels and resolved skins. The cut must lie inside the fixed region. Take support, bed contact and the STL from the full part, and ignore a pose that rests on the cut face.
 - Safeguards: voxels come from 2D sections, never point-in-mesh tests; cells and elements are estimated and refused before allocation (12 million cells, 300,000 elements), load states are capped, threads are 4 and process memory 12 GiB. The screen of a part with about 90,000 elements takes one to two minutes; the check with walls and infill, `any` loads and low symmetry multiply that, to several minutes.
+
+## Layer rule
+
+For a stress S and a build direction n: pull across layers is the tension part of n·S·n, shear is what remains of S·n, and in-layer tension is the largest principal tension of S projected into the layer plane (not below zero). A point's demand, in units of stress on a part printed lying, is
+
+`sqrt((pull² + shear²) / (Z/X)² + in-layer²)`, and never less than the largest principal tension in any direction.
+
+Compared with published tensile coupons of one PLA ([CNC Kitchen](https://www.cnckitchen.com/blog/stop-printing-flat-the-45-secret-for-stronger-parts)), MPa:
+
+| Angle from lying flat | 0° | 30° | 45° | 60° | 90° |
+|---|---|---|---|---|---|
+| Measured | 63 | 44 | 40 | 36 | 31 |
+| Rule, with X = 63 and Z = 31 | 63 | 50 | 41 | 35 | 31 |
+
+The end values are the two inputs; the three between come out with no fitted number. Limits: one filament, one series of hobby tests, pull along one axis only, and the page does not say how the angle is measured (read here as from lying flat). At 30° the rule is still about 13 % optimistic. It is a way to choose between poses, not a promise of a load.
+
+The weak-spot kind names the larger part of the demand: within the layers, or across and along them.
 
 ## Strength by filament type
 
