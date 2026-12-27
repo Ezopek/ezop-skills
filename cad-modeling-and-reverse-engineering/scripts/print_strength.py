@@ -67,7 +67,8 @@ def read_mesh(path):
         import zipfile
 
         with zipfile.ZipFile(path) as z:
-            if any(b"paint_color" in z.read(n) for n in z.namelist() if n.endswith(".model")):
+            models = (z.read(n) for n in z.namelist() if n.endswith(".model"))
+            if any(b"paint_color" in data or b"mmu_segmentation" in data for data in models):  # Bambu/Orca, PrusaSlicer
                 raise Refused("NOT DONE: painted 3MF; an STL would drop the colours (rotate its build item instead)")
         scene = trimesh.load_scene(path)
         if len(scene.graph.nodes_geometry) != 1:
@@ -205,6 +206,11 @@ def combos(load):
     return load["force_N"] * np.array(signs)[:, None]
 
 
+def load_states(spec, cases):
+    """Load states superposed for load positions of these case indices; times the elements, MAX_STATE_ELEMENTS limits it."""
+    return sum(int(np.prod([len(combos(load)) for load in spec["cases"][c]["loads"]])) for c in cases)
+
+
 def turn(degrees, around):
     return trimesh.transformations.rotation_matrix(np.radians(degrees), around["axis"], around.get("center", [0, 0, 0]))
 
@@ -249,7 +255,7 @@ class Solution:
         else:
             plan = [(c, position, [np.eye(4)]) for c, position in chosen]
         _, elements = fem.estimate(mesh, h)
-        total = sum(int(np.prod([len(combos(load)) for load in spec["cases"][c]["loads"]])) for c, _, _ in plan)
+        total = load_states(spec, [c for c, _, _ in plan])
         if total * elements > MAX_STATE_ELEMENTS:
             raise Refused(f"{total} load states x {elements:,} elements is over budget: use fewer 'any' loads or cases")
 
@@ -342,7 +348,7 @@ class Scorer:
             self.bulk = max(self.bulk, float(values[:, -1].max()))
             rho = np.abs(values).max(1)
             keep = rho / min(k, 1) > self.bulk  # no other point can ever exceed the in-layer maximum
-            pool = pools.setdefault(len(turns), [turns, [], []])
+            pool = pools.setdefault((np.round(turns, 6) + 0.0).tobytes(), [turns, [], []])
             pool[1].append(t[keep])
             pool[2].append(rho[keep])
         self.groups = []
@@ -532,28 +538,28 @@ def worst_positions(solution, n):
     return chosen
 
 
-def structure_h(mesh, poses, h, structure):
+def structure_h(mesh, spec, poses, chosen, h):
     """(voxel size, warning) for the check of these poses, sized on the part as turned into each, before allocating.
 
-    Fine enough for the thinnest skin if the budget allows, else h, else (None, why): then nothing is checked.
+    `chosen` holds the load positions solved again for each pose. Fine enough for the thinnest skin if the budget
+    allows, else h, else (None, why): then nothing is checked.
     """
+    structure = spec["print"]
     skins = [structure["walls"] * structure["line_mm"], structure["top_layers"] * structure["layer_mm"], structure["bottom_layers"] * structure["layer_mm"]]
     wanted = min([h] + [skin / 2 for skin in skins if skin > 0])
+    states = max(load_states(spec, [c for c, _ in positions]) for positions in chosen)
 
-    def largest(size):
-        return np.max([fem.estimate(mesh, size, p["rotation"]) for p in poses], axis=0)
+    def over(size):
+        """The limits this voxel size would exceed, as text; empty when it fits."""
+        cells, elements = np.max([fem.estimate(mesh, size, p["rotation"]) for p in poses], axis=0)
+        budget = ((cells, MAX_CELLS, "grid cells"), (elements, MAX_ELEMENTS, "elements"), (states * elements, MAX_STATE_ELEMENTS, "load states x elements"))
+        return "; ".join(f"{value:,} {name}, limit {limit:,}" for value, limit, name in budget if value > limit)
 
-    def fits(size):
-        cells, elements = largest(size)
-        return cells <= MAX_CELLS and elements <= MAX_ELEMENTS
-
-    if fits(wanted):
+    if not over(wanted):
         return wanted, ""
-    cells, elements = largest(wanted)
-    need = f"voxels of {wanted:.2g} mm ({cells:,} grid cells, limit {MAX_CELLS:,}; {elements:,} elements, limit {MAX_ELEMENTS:,})"
-    if wanted < h and fits(h):
-        return h, f"skins not resolved: that needs {need}, so the figures with structure use {h:.3g} mm and are only approximate"
-    return None, f"walls and infill were not checked: a turned pose needs {need}; all figures are for solid plastic"
+    if wanted < h and not over(h):
+        return h, f"skins not resolved: that needs voxels of {wanted:.2g} mm ({over(wanted)}), so the figures with structure use {h:.3g} mm and are only approximate"
+    return None, f"walls and infill were not checked: a turned pose at {h:.2g} mm voxels needs {over(h)}; all figures are for solid plastic"
 
 
 # ---------------------------------------------------------------- weak spots
@@ -741,7 +747,6 @@ def export_stl(mesh, rotation, path):
 def report_text(name, spec, verdict, notes, rows, names, spots):
     material, structure = spec["material"], spec["print"]
     strength = material["X_MPa"]
-    applied = max(load["force_N"] for c in spec["cases"] for load in c["loads"])
     listed = [p for _, p in rows]
     lines = [f"# Print pose: {name}", "", verdict, ""]
     header = ["Choice", "Pose", "Times weaker than the strongest", "Support (cm3)", "Bed contact (mm2)", "Height (mm)", "STL"]
@@ -749,18 +754,21 @@ def report_text(name, spec, verdict, notes, rows, names, spots):
         header[2] = "Times weaker, with walls and infill"
         header.insert(3, "Times weaker, solid screen")
     if strength:
-        header.insert(3, "Holds about (N, estimate)")
+        header.insert(3, "Holds about (times the stated load, estimate)")
     lines += ["| " + " | ".join(header) + " |", "|---" * len(header) + "|"]
     for label, p in rows:
         cells = [label, describe(p), f"{p['D'] / min(q['D'] for q in listed):.2f}", f"{p['support']:.1f}", f"{p['contact']:.0f}", f"{p['height']:.0f}", names.get(label, "-")]
         if structure:
             cells.insert(3, f"{p['solid_D'] / min(q['solid_D'] for q in listed):.2f}")
         if strength:
-            cells.insert(3, f"{applied * strength / p['D']:.0f}")
+            cells.insert(3, f"{strength / p['D']:.1f}")
         lines.append("| " + " | ".join(cells) + " |")
     lines += [""]
     if strength:
-        lines.append(f"The load is the {applied:g} N case scaled up to your X and Z; a voxel model, trust it within a factor of two at best.")
+        lines.append(
+            "Holds about: the multiple of the stated loads, those of one case grown together, at which your X or Z is reached; "
+            "a voxel model, trust it within a factor of two at best."
+        )
     else:
         lines.append("No breaking load is given: that needs your own measured X_MPa and Z_MPa in the load case.")
     if structure:
@@ -789,7 +797,7 @@ def report_text(name, spec, verdict, notes, rows, names, spots):
             at = ", ".join(f"{v:.1f}" for v in s["at"])
             lines.append(
                 f"{number}. {KINDS[s['kind']]} at source [{at}] mm: {s['stress']:.1f} MPa under {s['case']!r}"
-                + (f", breaks first at about {applied * strength / s['demand']:.0f} N" if strength else "")
+                + (f", breaks first at about {strength / s['demand']:.1f} times this load" if strength else "")
             )
     lines += ["", 'For each kind of spot see "Strengthening fixes" in references/print-orientation-and-strength.md.']
     lines += ["", "## STL rotations (source to print frame, before centring)", ""]
@@ -797,12 +805,12 @@ def report_text(name, spec, verdict, notes, rows, names, spots):
     return "\n".join(lines) + "\n"
 
 
-def check_structure(mesh, spec, solid, poses, h, log):
+def check_structure(mesh, spec, poses, chosen, h, log):
     """Solve each pose again with its own walls, skins and infill: {pose direction: (pose with that D, solution)}."""
     checked = {}
-    for p in poses:
+    for p, positions in zip(poses, chosen):
         log(f"checking with walls and infill: {describe(p)}")
-        solution = Solution(mesh, spec, h, log, p["rotation"], spec["print"], worst_positions(solid, p["n"]))
+        solution = Solution(mesh, spec, h, log, p["rotation"], spec["print"], positions)
         d = Scorer(solution)(UP)
         solution.arrays = {}
         checked[tuple(p["n"])] = ({**p, "D": d, "solid_D": p["D"]}, solution)
@@ -828,12 +836,13 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
             rival = min(others, key=lambda p: p["D"])
             if not any(p is rival for p in shortlist):
                 shortlist.append(rival)
-        fine, warning = structure_h(mesh, shortlist, h, spec["print"])
+        chosen = [worst_positions(solution, p["n"]) for p in shortlist]
+        fine, warning = structure_h(mesh, spec, shortlist, chosen, h)
         warnings += [warning] if warning else []
         if fine is None:
             spec, rival = {**spec, "print": None}, None
         else:
-            checked = check_structure(mesh, spec, solution, shortlist, fine, log)
+            checked = check_structure(mesh, spec, shortlist, chosen, fine, log)
             printed = {key: value[0] for key, value in checked.items()}
             own = printed[tuple(own["n"])] if own is not None else None
             rival = printed[tuple(rival["n"])] if rival is not None else None
@@ -847,8 +856,11 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
         verdict = f"Print it {describe(best)}; the file's own pose does not fit the bed."
     else:
         ratio = own["D"] / best["D"]
-        gain = f"about {ratio:.1f} times stronger than" if ratio > EQUAL else "as strong as, and needs less support than,"
-        verdict = f"Print it {describe(best)}: {gain} the file's pose."
+        if ratio > EQUAL:
+            gain = f"about {ratio:.1f} times stronger than the file's pose"
+        else:
+            gain = "as strong as the file's pose" + (", and needs less support" if best["support"] < own["support"] - 0.5 else "")
+        verdict = f"Print it {describe(best)}: {gain}."
         if best["support"] > own["support"] + 0.5:  # so that keeping the pose stays an informed choice
             verdict += f" It costs about {best['support']:.0f} cm3 of support (file pose: {own['support']:.0f})."
     tilted = dict(offered).get("stronger if tilted")

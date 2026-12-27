@@ -12,6 +12,7 @@ import json
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -132,6 +133,26 @@ class Hub(unittest.TestCase):
         for before, after in zip(values[8.0], values[8.5]):
             self.assertAlmostEqual(after / before, 1, delta=0.02)
 
+    def test_two_around_cases_about_different_axes_keep_their_own_turns(self):
+        cube, clamp = box([-8, -8, -8], [8, 8, 8]), [{"box": [[-2, -2, -2], [2, 2, 2]]}]
+
+        def around(axis, face, direction, force):
+            return {"name": str(axis), "around": {"axis": axis}, "loads": [load({"box": face}, direction, force)]}
+
+        cases = [
+            around([0, 0, 1], [[8, -4, -4], [8, 4, 4]], [0, 0, -1], 10.0),
+            around([1, 0, 0], [[-4, 8, -4], [4, 8, 4]], [-1, 0, 0], 40.0),
+        ]
+        scores = []
+        for chosen in (cases, cases[:1], cases[1:]):
+            solution, score = solve(cube, {**spec(clamp, []), "cases": chosen}, 2.0)
+            self.assertEqual({len(turns) for _, turns, _, _ in solution.blocks}, {4})
+            scores.append(score)
+        both, first, second = scores
+        for n in ([0, 0, 1], [1, 0, 0], [0, 1, 0], [0.5, 0.3, 0.81]):
+            n = np.array(n, float) / np.linalg.norm(n)
+            self.assertAlmostEqual(both(n) / max(first(n), second(n)), 1, delta=1e-4, msg=str(n))
+
     def test_around_on_a_4_fold_part_equals_every_load_position_solved_one_by_one(self):
         mesh = trimesh.boolean.union([box([-20, -20, 0], [20, 20, 2]), flanged_hub()], engine="manifold")
         clamp = bore()
@@ -163,14 +184,15 @@ class Structure(unittest.TestCase):
 
     def test_the_check_is_sized_on_the_turned_part_before_allocating(self):
         plate_ = box([0, 0, 0], [130, 130, 1])
+        case, one = {**spec([], [load(RIM, [0, 0, -1])]), "print": ps.PRINT}, [[(0, np.eye(4))]]
         tilted = [{"rotation": trimesh.transformations.rotation_matrix(np.pi / 4, [1, 0, 0])}]
         flat = [{"rotation": np.eye(4)}]
         with mock.patch.object(ps.fem, "voxelise", side_effect=AssertionError("allocated")):
-            self.assertEqual(ps.structure_h(plate_, flat, 0.5, ps.PRINT), (0.4, ""))
-            h, warning = ps.structure_h(plate_, tilted, 0.5, ps.PRINT)  # 17 million cells at 0.4 once tilted
+            self.assertEqual(ps.structure_h(plate_, case, flat, one, 0.5), (0.4, ""))
+            h, warning = ps.structure_h(plate_, case, tilted, one, 0.5)  # 17 million cells at 0.4 once tilted
             self.assertEqual(h, 0.5)
             self.assertIn("skins not resolved", warning)
-            h, warning = ps.structure_h(plate_, tilted, 0.4, ps.PRINT)
+            h, warning = ps.structure_h(plate_, case, tilted, one, 0.4)
             self.assertIsNone(h)
             self.assertIn("not checked", warning)
 
@@ -237,9 +259,68 @@ class Poses(unittest.TestCase):
         code, output = run("analyse", plate(), {**PLATE_CASE, "material": {"X_MPa": 55, "Z_MPa": 30}, "solid": True}, self.folder)
         self.assertEqual(code, 0, output)
         report = (self.folder / "out" / "report.md").read_text()
-        self.assertIn("Holds about (N, estimate)", report)
+        self.assertIn("Holds about (times the stated load, estimate)", report)
         self.assertIn("Modelled as: solid plastic", report)
         self.assertNotIn("walls and infill", report)
+
+    def test_the_load_estimate_is_a_multiple_when_cases_differ_in_force(self):
+        def push(name, force, x):
+            region = {"box": [[x, -10, 0], [x, 10, 3]]}
+            return {"name": name, "loads": [{"region": region, "force_N": force, "direction": [0, 0, -1]}]}
+
+        cases = [push("hard near the clamp", 100, 14), push("light at the tip", 10, 40)]
+        case = {**PLATE_CASE, "cases": cases, "material": {"X_MPa": 55, "Z_MPa": 30}, "solid": True}
+        part = self.folder / "part.stl"
+        plate().export(part)
+        (self.folder / "load.json").write_text(json.dumps(case))
+        result = ps.analyse(part, self.folder / "load.json", self.folder / "out", log=quiet)
+        report = (self.folder / "out" / "report.md").read_text()
+        label, pose = result["offered"][0]
+        row = next(line for line in report.splitlines() if line.startswith(f"| {label} |")).split("|")
+        self.assertEqual(row[4].strip(), f"{55 / pose['D']:.1f}")  # not multiplied by the other case's force
+        self.assertIn(f"about {55 / result['spots'][label][0]['demand']:.1f} times this load", report)
+
+    def test_the_state_budget_coarsens_the_structure_check_instead_of_refusing(self):
+        case = json.loads(json.dumps(PLATE_CASE))
+        case["cases"][0]["loads"][0] = {"region": case["cases"][0]["loads"][0]["region"], "force_N": 10, "set": "any"}
+        with mock.patch.object(ps, "MAX_STATE_ELEMENTS", 500_000):  # 26 states x 37,500 elements at 0.4 mm
+            code, output = run("analyse", plate(), case, self.folder)
+        self.assertEqual(code, 0, output)
+        report = (self.folder / "out" / "report.md").read_text()
+        self.assertIn("skins not resolved", report)
+        self.assertIn("load states x elements, limit 500,000", report)
+        self.assertNotIn("grid cells", report)
+
+    def test_the_verdict_does_not_claim_less_support_when_it_needs_more(self):
+        def pose(n, kind, d, support):
+            rotation = trimesh.geometry.align_vectors(n, [0, 0, 1])
+            return dict(n=np.array(n, float), kind=kind, D=d, support=support, contact=100.0, height=10.0, rotation=rotation)
+
+        own = pose([0, 0, 1], "file", 1.2, 5.0)
+        pool = [own, pose([1, 0, 0], "face", 1.0, 100.0), pose([0, 1, 0], "face", 1.1, 30.0)]
+        part = self.folder / "part.stl"
+        plate().export(part)
+        (self.folder / "load.json").write_text(json.dumps({**PLATE_CASE, "solid": True}))
+        with mock.patch.object(ps, "candidates", return_value=(own, pool)):
+            verdict = ps.analyse(part, self.folder / "load.json", self.folder / "out", log=quiet)["verdict"]
+        self.assertIn("as strong as the file's pose.", verdict)
+        self.assertNotIn("less support", verdict)
+        self.assertIn("30 cm3 of support (file pose: 5)", verdict)
+
+    def test_a_painted_3mf_is_refused(self):
+        plain = self.folder / "plain.3mf"
+        trimesh.Scene(plate()).export(plain)
+        for attribute in (b"paint_color", b"slic3rpe:mmu_segmentation"):
+            painted = self.folder / "painted.3mf"
+            with zipfile.ZipFile(plain) as source, zipfile.ZipFile(painted, "w") as target:
+                for item in source.infolist():
+                    data = source.read(item)
+                    if item.filename.endswith(".model"):
+                        data = data.replace(b"<model ", b'<model xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06" ', 1)
+                        data = data.replace(b"<triangle ", b"<triangle " + attribute + b'="4" ', 1)
+                    target.writestr(item, data)
+            with self.assertRaisesRegex(ps.Refused, "painted 3MF", msg=attribute):
+                ps.read_mesh(painted)
 
     def test_4_and_6_l_bracket_lies_on_its_side_and_the_stl_is_turned_that_way(self):
         part = self.folder / "part.stl"

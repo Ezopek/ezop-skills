@@ -31,7 +31,7 @@ Output goes to `<part>-strength/` beside the part, or `-o DIR`; the source is ne
 - Loads in one case act together. Cases are alternatives; the worst counts.
 - `"around": {"axis": [0, 0, 1], "center": [0, 0, 0]}` on a case: the load may act at any angle about that axis. The script checks which turns leave part and clamps unchanged and solves the remaining load positions, so a part with little symmetry takes several times longer.
 - `print`: how the part is printed. Defaults, each overridable: `{"walls": 3, "line_mm": 0.42, "top_layers": 4, "bottom_layers": 4, "layer_mm": 0.2, "infill": 0.15, "infill_exponent": 1.5}`. `"solid": true` (at the top level) models plain solid plastic instead. Ask what the user really prints with.
-- `material`: a `type` (table below; PLA if omitted), or your own measured `X_MPa` (printed lying) and `Z_MPa` (printed standing). Only own values add a breaking-load estimate to the report.
+- `material`: a `type` (table below; PLA if omitted), or your own measured `X_MPa` (printed lying) and `Z_MPa` (printed standing). Only own values add an estimate to the report of how many times the stated loads the part holds (a multiple, not newtons: cases and loads can differ in size).
 
 ## Reading the result
 
@@ -45,7 +45,7 @@ Output goes to `<part>-strength/` beside the part, or `-o DIR`; the source is ne
 
 ## Print structure
 
-- The screen solves the part as solid and ranks all candidate poses. The offered poses and the file's pose are then solved again in their print frame: walls run along the layer outlines, skins under and over open space, so the field differs from pose to pose. The best other pose of the screen is solved too, so that walls and infill can overturn "keep as is". A pose the screen ranked lower is not rechecked. If a turned pose does not fit the grid budget, nothing is checked and the report says so.
+- The screen solves the part as solid and ranks all candidate poses. The offered poses and the file's pose are then solved again in their print frame: walls run along the layer outlines, skins under and over open space, so the field differs from pose to pose. The best other resting pose of the screen is solved too, so that walls and infill can overturn "keep as is". A pose the screen ranked lower is not rechecked. If a turned pose does not fit the budget (cells, elements, or load states times elements), nothing is checked and the report says so.
 - Each voxel gets the share of it lying within the wall or skin depth, and stiffness `share + (1 - share) × infill^1.5`. The exponent is an **assumption** (no measurement behind it); the tests check that exponents 1 and 2 rank two variants the same way, not that the values are right.
 - Only voxels that are at least half wall or skin are fitted and scored: a fit across a soft core reads stress wrong.
 - Of the load positions of the screen, only the worst (at most three, within 90 % of the worst) are solved again.
