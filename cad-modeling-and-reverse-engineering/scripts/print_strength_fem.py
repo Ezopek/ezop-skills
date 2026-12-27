@@ -12,9 +12,10 @@ E_MPA, NU = 3000.0, 0.35  # stresses under given forces do not depend on E; disp
 CORNERS = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]])
 
 
-def estimate(mesh, h):
-    """(grid cells, elements) a voxel size would need; allocates nothing."""
-    cells = np.prod(np.maximum(1, np.round(mesh.extents / h)))
+def estimate(mesh, h, pose=None):
+    """(grid cells, elements) a voxel size would need, for the part as turned by `pose`; allocates nothing."""
+    extents = mesh.extents if pose is None else np.ptp(mesh.vertices @ pose[:3, :3].T, axis=0)
+    cells = np.prod(np.maximum(1, np.round(extents / h)))
     return int(cells), int(mesh.volume / h**3)
 
 

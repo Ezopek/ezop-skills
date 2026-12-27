@@ -106,8 +106,11 @@ class Hub(unittest.TestCase):
             raw = ps.tensor(solution.arrays["s_0_0_0"][scored] * 20)
             poses = {"flat": FLAT, "x": ALONG_X, "y": ALONG_Y, "45": np.array([0.7071, 0, 0.7071])}
             raw_peak = float(np.hypot(*ps.demand(raw, np.array([FLAT], np.float32).T)).max())
-            results[h] = ({name: score(n) for name, n in poses.items()}, raw_peak)
-        (coarse, raw_coarse), (fine, raw_fine) = results[1.0], results[0.5]
+            layer_peak = float(ps.voxel_demand(solution, FLAT)["layer"].max())  # the flat score is in-layer tension
+            results[h] = ({name: score(n) for name, n in poses.items()}, raw_peak, layer_peak)
+        (coarse, raw_coarse, layer_coarse), (fine, raw_fine, layer_fine) = results[1.0], results[0.5]
+        print(f"\n  linearised layer pull at the corner (flat): {layer_coarse:.2f} -> {layer_fine:.2f} ({layer_fine / layer_coarse - 1:+.1%})", end="")
+        self.assertLess(abs(layer_fine / layer_coarse - 1), 0.15, "layer pull, flat")
         for name in coarse:
             print(f"\n  D({name}): {coarse[name]:.2f} -> {fine[name]:.2f} ({fine[name] / coarse[name] - 1:+.1%})", end="")
         print(f"\n  raw peak (flat): {raw_coarse:.2f} -> {raw_fine:.2f} ({raw_fine / raw_coarse - 1:+.1%})")
@@ -157,6 +160,19 @@ class Structure(unittest.TestCase):
             share = ps.fem.wall_share(grid, h, 1.0, 0.8, 0.8)
             print(f"\n  h={h}: {share.sum() * h**3:.1f} mm3 printed solid, expected {expected:.1f}")
             self.assertAlmostEqual(share.sum() * h**3 / expected, 1, delta=0.03)
+
+    def test_the_check_is_sized_on_the_turned_part_before_allocating(self):
+        plate_ = box([0, 0, 0], [130, 130, 1])
+        tilted = [{"rotation": trimesh.transformations.rotation_matrix(np.pi / 4, [1, 0, 0])}]
+        flat = [{"rotation": np.eye(4)}]
+        with mock.patch.object(ps.fem, "voxelise", side_effect=AssertionError("allocated")):
+            self.assertEqual(ps.structure_h(plate_, flat, 0.5, ps.PRINT), (0.4, ""))
+            h, warning = ps.structure_h(plate_, tilted, 0.5, ps.PRINT)  # 17 million cells at 0.4 once tilted
+            self.assertEqual(h, 0.5)
+            self.assertIn("skins not resolved", warning)
+            h, warning = ps.structure_h(plate_, tilted, 0.4, ps.PRINT)
+            self.assertIsNone(h)
+            self.assertIn("not checked", warning)
 
     def test_ranking_of_two_variants_does_not_depend_on_the_infill_law(self):
         gusset = trimesh.PointCloud([[x, y, z] for y in (0, 20) for x, z in ((3.5, 3.5), (12, 3.5), (3.5, 12))]).convex_hull
@@ -212,6 +228,7 @@ class Poses(unittest.TestCase):
         self.assertIn("No breaking load is given", report)
         self.assertIn("Times weaker, with walls and infill", report)
         self.assertIn("Modelled as: 3 walls", report)
+        self.assertIn("best other pose, for comparison", report)
         self.assertNotIn("Holds about", report)
         for name in ("part-keep-as-is.stl", "weak-spots.png", "result.npz"):
             self.assertTrue((self.folder / "out" / name).is_file(), name)

@@ -528,17 +528,28 @@ def worst_positions(solution, n):
     return chosen
 
 
-def structure_h(mesh, h, structure):
-    """Voxels for the structured check: fine enough for the thinnest skin if the budget allows, else h and a warning."""
+def structure_h(mesh, poses, h, structure):
+    """(voxel size, warning) for the check of these poses, sized on the part as turned into each, before allocating.
+
+    Fine enough for the thinnest skin if the budget allows, else h, else (None, why): then nothing is checked.
+    """
     skins = [structure["walls"] * structure["line_mm"], structure["top_layers"] * structure["layer_mm"], structure["bottom_layers"] * structure["layer_mm"]]
     wanted = min([h] + [skin / 2 for skin in skins if skin > 0])
-    cells, elements = fem.estimate(mesh, wanted)
-    if wanted == h or (cells <= MAX_CELLS and elements <= MAX_ELEMENTS):
+
+    def largest(size):
+        return np.max([fem.estimate(mesh, size, p["rotation"]) for p in poses], axis=0)
+
+    def fits(size):
+        cells, elements = largest(size)
+        return cells <= MAX_CELLS and elements <= MAX_ELEMENTS
+
+    if fits(wanted):
         return wanted, ""
-    return h, (
-        f"skins not resolved: that needs voxels of {wanted:.2g} mm ({elements:,} elements, limit {MAX_ELEMENTS:,}), "
-        f"so the figures with structure use {h:.3g} mm and are only approximate"
-    )
+    cells, elements = largest(wanted)
+    need = f"voxels of {wanted:.2g} mm ({cells:,} grid cells, limit {MAX_CELLS:,}; {elements:,} elements, limit {MAX_ELEMENTS:,})"
+    if wanted < h and fits(h):
+        return h, f"skins not resolved: that needs {need}, so the figures with structure use {h:.3g} mm and are only approximate"
+    return None, f"walls and infill were not checked: a turned pose needs {need}; all figures are for solid plastic"
 
 
 # ---------------------------------------------------------------- weak spots
@@ -722,7 +733,7 @@ def report_text(name, spec, verdict, notes, rows, names, spots):
     material, structure = spec["material"], spec["print"]
     strength = material["X_MPa"]
     applied = max(load["force_N"] for c in spec["cases"] for load in c["loads"])
-    listed = [p for label, p in rows if label != "file pose, for comparison"]
+    listed = [p for _, p in rows]
     lines = [f"# Print pose: {name}", "", verdict, ""]
     header = ["Choice", "Pose", "Times weaker than the strongest", "Support (cm3)", "Bed contact (mm2)", "Height (mm)", "STL"]
     if structure:
@@ -798,17 +809,26 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
     log("scoring poses")
     own, pool = candidates(mesh, Scorer(solution), Supports(mesh, bed))
     keep, offered = select(own, pool)
-    checked = {}
+    checked, rival = {}, None
     if spec["print"]:
-        fine, warning = structure_h(mesh, h, spec["print"])
-        warnings += [warning] if warning else []
         shortlist = [p for _, p in offered]
         if own is not None and not any(p is own for p in shortlist):
             shortlist.append(own)
-        checked = check_structure(mesh, spec, solution, shortlist, fine, log)
-        printed = {key: value[0] for key, value in checked.items()}
-        own = printed[tuple(own["n"])] if own is not None else None
-        keep, offered = select(own, [printed[tuple(p["n"])] for p in shortlist])
+        others = [p for p in pool if p is not own]
+        if others:  # without a rival, "keep the pose" could never be overturned by the walls and infill
+            rival = min(others, key=lambda p: p["D"])
+            if not any(p is rival for p in shortlist):
+                shortlist.append(rival)
+        fine, warning = structure_h(mesh, shortlist, h, spec["print"])
+        warnings += [warning] if warning else []
+        if fine is None:
+            spec, rival = {**spec, "print": None}, None
+        else:
+            checked = check_structure(mesh, spec, solution, shortlist, fine, log)
+            printed = {key: value[0] for key, value in checked.items()}
+            own = printed[tuple(own["n"])] if own is not None else None
+            rival = printed[tuple(rival["n"])] if rival is not None else None
+            keep, offered = select(own, [printed[tuple(p["n"])] for p in shortlist])
     best = offered[0][1]
 
     if keep:
@@ -833,8 +853,9 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
         names[label] = path.name
 
     rows = list(offered)
-    if own is not None and not any(p is own for _, p in rows):
-        rows.append(("file pose, for comparison", own))
+    for label, p in (("file pose, for comparison", own), ("best other pose, for comparison", rival)):
+        if p is not None and not any(p is q for _, q in rows):
+            rows.append((label, p))
     solved = {label: checked[tuple(p["n"])][1] if checked else solution for label, p in rows}
     directions = {label: UP if checked else p["n"] for label, p in rows}
     fields = {label: voxel_demand(solved[label], directions[label]) for label, _ in rows}

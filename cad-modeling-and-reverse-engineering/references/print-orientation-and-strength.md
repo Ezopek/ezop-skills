@@ -36,7 +36,7 @@ Output goes to `<part>-strength/` beside the part, or `-o DIR`; the source is ne
 ## Reading the result
 
 - Two figures per pose. **Times weaker, solid screen**: every candidate pose, as solid plastic. **Times weaker, with walls and infill**: only the listed poses, each voxelised in its own print frame. The choice, the STLs and the weak spots follow the second; act on it.
-- Poses within 1.15 count as equal: on a generated flanged hub the score moved by up to 6 % between voxel size h and h/2, and on a thin-walled real part pose ratios moved by up to 15 % between a too coarse and an adequate grid.
+- Poses within 1.15 count as equal: on a generated flanged hub the score moved by up to 6 % between voxel size h and h/2, and on a thin-walled real part a pose ratio moved by about 16 % between a too coarse and an adequate grid, slightly outside this band.
 - Offered: the strongest, the one with the fewest supports, and one in between when it keeps most of both. **Keep as is** means the file's pose is in the equal band and needs no more support.
 - A **tilted** pose is offered only when clearly stronger than the resting faces near it; it needs feet or fins (`design-and-fit-gates.md`, section 1.1) and often much support. Weigh that before recommending it.
 - The score is the single worst point, so it follows stress concentrations. A sharp inside corner raises it; that is where printed parts start to split, but read the picture to see how local it is.
@@ -45,7 +45,7 @@ Output goes to `<part>-strength/` beside the part, or `-o DIR`; the source is ne
 
 ## Print structure
 
-- The screen solves the part as solid and ranks all candidate poses. The offered poses and the file's pose are then solved again in their print frame: walls run along the layer outlines, skins under and over open space, so the field differs from pose to pose. A pose the screen dropped is not rechecked.
+- The screen solves the part as solid and ranks all candidate poses. The offered poses and the file's pose are then solved again in their print frame: walls run along the layer outlines, skins under and over open space, so the field differs from pose to pose. The best other pose of the screen is solved too, so that walls and infill can overturn "keep as is". A pose the screen ranked lower is not rechecked. If a turned pose does not fit the grid budget, nothing is checked and the report says so.
 - Each voxel gets the share of it lying within the wall or skin depth, and stiffness `share + (1 - share) × infill^1.5`. The exponent is an **assumption** (no measurement behind it); the tests check that exponents 1 and 2 rank two variants the same way, not that the values are right.
 - Only voxels that are at least half wall or skin are fitted and scored: a fit across a soft core reads stress wrong.
 - Of the load positions of the screen, only the worst (at most three, within 90 % of the worst) are solved again.
