@@ -38,6 +38,7 @@ WINDOW_MM = 2.0  # linearisation window, also the margin around fixed and loaded
 EQUAL = 1.15  # poses whose demand is within this factor count as equally strong (grid sensitivity, see the reference)
 TILT_GAIN, TILT_DEG = 1.25, 22  # a tilted pose must beat every resting face this close by this much
 TURNS = 12  # load positions of an "around" case
+SYMMETRY_MISS, SYMMETRY_MM = 0.005, 0.1  # share of surface points a symmetry turn may move off the part, and by how far
 THIRD_ELEMENTS = 150_000  # wall / 3 only while it stays this small (minutes matter); else wall / 2
 OVERHANG = np.sin(np.radians(50))
 # Strength between layers / within layers, per filament type: published hobby tests, sources in the reference.
@@ -221,9 +222,9 @@ def symmetry(mesh, around, fixed):
     held = fixed(points)
     for m in (12, 6, 4, 3, 2):
         moved = trimesh.transform_points(points, turn(360 / m, around))
-        if (fixed(moved) != held).mean() > 0.005:
+        if (fixed(moved) != held).mean() > SYMMETRY_MISS:
             continue
-        if (trimesh.proximity.closest_point(mesh, moved)[1] > 0.1).mean() <= 0.005:
+        if (trimesh.proximity.closest_point(mesh, moved)[1] > SYMMETRY_MM).mean() <= SYMMETRY_MISS:
             return m
     return 1
 
@@ -242,6 +243,7 @@ class Solution:
         source = np.linalg.inv(pose)
         tolerance = 0.6 * h
         plan = []  # (case index, load position, turns of the symmetric part that go with it)
+        self.symmetry = []  # (case name, m) of the "around" cases
         if chosen is None:
             for c, case in enumerate(spec["cases"]):
                 turns, positions = [np.eye(4)], [np.eye(4)]
@@ -251,13 +253,15 @@ class Solution:
                     positions = [turn(i * 360 / TURNS, case["around"]) for i in range(TURNS // m)]
                     turns = [turn(j * 360 / m, case["around"]) for j in range(m)]
                     log(f"{case['name']}: {m}-fold symmetry, {len(positions)} load position(s)")
+                    self.symmetry.append((case["name"], m))
                 plan += [(c, position, turns) for position in positions]
         else:
             plan = [(c, position, [np.eye(4)]) for c, position in chosen]
         _, elements = fem.estimate(mesh, h)
         total = load_states(spec, [c for c, _, _ in plan])
         if total * elements > MAX_STATE_ELEMENTS:
-            raise Refused(f"{total} load states x {elements:,} elements is over budget: use fewer 'any' loads or cases")
+            larger = np.ceil(10 * (mesh.volume * total / MAX_STATE_ELEMENTS) ** (1 / 3)) / 10
+            raise Refused(f"{total} load states x {elements:,} elements is over budget: use fewer 'any' loads or cases, or --h {larger:g}")
 
         turned = mesh.copy()
         turned.apply_transform(pose)
@@ -327,19 +331,31 @@ def tensor(voigt):
     return voigt[..., [[0, 3, 5], [3, 1, 4], [5, 4, 2]]]
 
 
-def demand(stress, n):
-    """Tension across layers and shear along them for build directions n (3, r) on stresses (p, 3, 3): each (p, r)."""
+def demand(stress, n, k):
+    """For build directions n (3, r) on stresses (p, 3, 3), each (p, r): tension across layers, shear along them,
+    tension within them, and the demand on the layers in units of stress printed lying (k = Z/X).
+
+    The demand is the root of the sum of squares of (across and along) / k and within; the reference compares it with
+    published tilted coupons. Within is the largest principal tension of the stress projected into the layer plane.
+    """
     traction = stress @ n
     normal = (traction * n).sum(1)
-    shear = np.sqrt(np.maximum((traction**2).sum(1) - normal**2, 0))
-    return np.maximum(normal, 0), shear
+    squared = (traction**2).sum(1)
+    shear = np.sqrt(np.maximum(squared - normal**2, 0))
+    pull = np.maximum(normal, 0)
+    trace = np.trace(stress, axis1=1, axis2=2)[:, None] - normal  # of the projected stress: its two principal values
+    norm = (stress**2).sum((1, 2))[:, None] - 2 * squared + normal**2  # add up to this, their squares to this
+    within = np.maximum(trace + np.sqrt(np.maximum(2 * norm - trace**2, 0)), 0) / 2
+    return pull, shear, within, np.sqrt((pull**2 + shear**2) / k**2 + within**2)
 
 
 class Scorer:
-    """D(n) = the largest of layer demand / (Z/X) and in-layer principal tension over all scored points and states."""
+    """D(n) = the largest, over all scored points and states, of the demand on the layers (see `demand`) and of the
+    principal tension whatever its direction."""
 
     def __init__(self, solution):
         k = self.k = solution.spec["material"]["k"]
+        self.bound = np.sqrt(1 + 1 / k**2)  # no demand exceeds this times the spectral norm: across <= norm, within <= norm
         self.bulk = 0.0
         pools = {}
         for _, turns, _, corners in solution.states():
@@ -347,14 +363,14 @@ class Scorer:
             values = np.linalg.eigvalsh(t)
             self.bulk = max(self.bulk, float(values[:, -1].max()))
             rho = np.abs(values).max(1)
-            keep = rho / min(k, 1) > self.bulk  # no other point can ever exceed the in-layer maximum
+            keep = rho * self.bound > self.bulk  # no other point can ever exceed the floor
             pool = pools.setdefault((np.round(turns, 6) + 0.0).tobytes(), [turns, [], []])
             pool[1].append(t[keep])
             pool[2].append(rho[keep])
         self.groups = []
         for turns, stresses, rhos in pools.values():
             stress, rho = np.concatenate(stresses), np.concatenate(rhos)
-            keep = np.flatnonzero(rho / min(k, 1) > self.bulk)
+            keep = np.flatnonzero(rho * self.bound > self.bulk)
             order = keep[np.argsort(-rho[keep])]
             self.groups.append((turns, stress[order], rho[order]))
 
@@ -362,11 +378,10 @@ class Scorer:
         best = self.bulk
         for turns, stress, rho in self.groups:
             turned = np.array([r.T @ n for r in turns], np.float32).T
-            for start in range(0, len(rho), 4096):  # sorted by spectral norm, which bounds pull and shear: stop early
-                if rho[start] / self.k <= best:
+            for start in range(0, len(rho), 4096):  # sorted by spectral norm, which bounds the demand: stop early
+                if rho[start] * self.bound <= best:
                     break
-                pull, shear = demand(stress[start : start + 4096], turned)
-                best = max(best, float(np.sqrt((pull**2 + shear**2).max())) / self.k)
+                best = max(best, float(demand(stress[start : start + 4096], turned, self.k)[3].max()))
         return best
 
 
@@ -485,7 +500,8 @@ def select(own, pool):
     strongest = min((p for p in pool if p["D"] <= low * EQUAL), key=lambda p: (p["support"], p["D"]))
     least = min(p["support"] for p in pool)
     fewest = min((p for p in pool if p["support"] <= least + 0.5), key=lambda p: (p["D"], p["support"]))
-    keep = own is not None and own["D"] <= low * EQUAL and own["support"] <= strongest["support"] + 0.5
+    # against the pose that would be advised, not the lowest D: within EQUAL of it, more support buys nothing
+    keep = own is not None and own["D"] <= strongest["D"] * EQUAL and own["support"] <= strongest["support"] + 0.5
     extra = [("stronger if tilted", p) for p in tilted if p["D"] * EQUAL < low]
     if keep:
         offered = [("keep as is", own)]
@@ -521,13 +537,12 @@ def worst_positions(solution, n):
         c, position, spins = solution.positions[b]
         case = solution.spec["cases"][c]
         t = tensor(corners.reshape(-1, 6))
-        pulls, shears = demand(t, np.array([r.T @ n for r in turns], np.float32).T)
-        both = np.sqrt(pulls**2 + shears**2).max(0) / k
+        layers = demand(t, np.array([r.T @ n for r in turns], np.float32).T, k)[3].max(0)
         tension = np.linalg.eigvalsh(t)[:, -1].max()
         axis = np.array(case["around"]["axis"], float) if "around" in case else None
         along = axis is not None and abs(axis @ n) / np.linalg.norm(axis) > 0.999
-        for j, value in enumerate(both[:1] if along else both):  # turns about n itself are all the same print
-            score = (max(float(value), float(tension)), float(value))  # in-layer tension ties positions: layers decide
+        for j, value in enumerate(layers[:1] if along else layers):  # turns about n itself are all the same print
+            score = (max(float(value), float(tension)), float(value))  # the floor ties positions: layers decide
             values[b, j] = max(values.get((b, j), (0, 0)), score)
     ranked = sorted(values, key=values.get, reverse=True)[:RESOLVE_ANGLES]
     chosen = []
@@ -568,25 +583,25 @@ def structure_h(mesh, spec, poses, chosen, h):
 def voxel_demand(solution, n):
     """Per voxel for build direction n: the governing demand with its pull, shear, in-layer tension and block."""
     k = solution.spec["material"]["k"]
-    value, layer, pull, shear, bulk = np.zeros((5, len(solution.model.el)))
+    value, layer, pull, shear, within, bulk = np.zeros((6, len(solution.model.el)))
     block = np.zeros(len(solution.model.el), int)
     for b, turns, scored, corners in solution.states():
         t = tensor(corners)  # (voxels, 8, 3, 3)
         turned = np.array([r.T @ n for r in turns], np.float32).T
-        pulls, shears = (a.reshape(len(t), 8, -1) for a in demand(t.reshape(-1, 3, 3), turned))
-        both = np.sqrt(pulls**2 + shears**2)
-        best = both.argmax(2)[..., None]  # worst turn per corner
-        both, pulls, shears = (np.take_along_axis(a, best, 2)[..., 0] for a in (both, pulls, shears))
+        pulls, shears, withins, total = (a.reshape(len(t), 8, -1) for a in demand(t.reshape(-1, 3, 3), turned, k))
+        across = np.hypot(pulls, shears).max((1, 2))  # what the picture shows: the worst of any turn and corner
+        best = total.argmax(2)[..., None]  # worst turn per corner
+        pulls, shears, withins, total = (np.take_along_axis(a, best, 2)[..., 0] for a in (pulls, shears, withins, total))
         tension = np.maximum(np.linalg.eigvalsh(t)[..., -1], 0)
-        total = np.maximum(both / k, tension)
+        total = np.maximum(total, tension)
         corner = total.argmax(1)
         rows = np.arange(len(t))
         where = np.flatnonzero(scored)
         better = total[rows, corner] > value[where]
         w, at = where[better], (rows[better], corner[better])
-        value[w], pull[w], shear[w], bulk[w], block[w] = total[at], pulls[at], shears[at], tension[at], b
-        layer[where] = np.maximum(layer[where], both.max(1))
-    return dict(value=value, layer=layer, pull=pull, shear=shear, bulk=bulk, block=block)
+        value[w], pull[w], shear[w], within[w], bulk[w], block[w] = total[at], pulls[at], shears[at], withins[at], tension[at], b
+        layer[where] = np.maximum(layer[where], across)
+    return dict(value=value, layer=layer, pull=pull, shear=shear, within=within, bulk=bulk, block=block)
 
 
 def inside_corners(mesh, step):
@@ -622,8 +637,9 @@ def weak_spots(solution, field, most=3):
 
         if any(same(s["at"]) for s in spots):
             continue
-        pull, shear = field["pull"][i], field["shear"][i]
-        if field["bulk"][i] >= np.hypot(pull, shear) / solution.spec["material"]["k"]:
+        pull, shear, within = field["pull"][i], field["shear"][i], field["within"][i]
+        layers = np.hypot(pull, shear) / solution.spec["material"]["k"]
+        if within >= layers or field["bulk"][i] >= np.hypot(layers, within):  # the larger part names the spot
             kind, stress = "bulk", field["bulk"][i]
         elif shear > pull:
             kind, stress = "shear", np.hypot(pull, shear)
@@ -856,10 +872,7 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
         verdict = f"Print it {describe(best)}; the file's own pose does not fit the bed."
     else:
         ratio = own["D"] / best["D"]
-        if ratio > EQUAL:
-            gain = f"about {ratio:.1f} times stronger than the file's pose"
-        else:
-            gain = "as strong as the file's pose" + (", and needs less support" if best["support"] < own["support"] - 0.5 else "")
+        gain = f"about {ratio:.1f} times stronger than the file's pose" if ratio > EQUAL else "as strong as the file's pose, and needs less support"
         verdict = f"Print it {describe(best)}: {gain}."
         if best["support"] > own["support"] + 0.5:  # so that keeping the pose stays an informed choice
             verdict += f" It costs about {best['support']:.0f} cm3 of support (file pose: {own['support']:.0f})."
@@ -895,6 +908,11 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
     if checked:
         shares = ", ".join(f"{label} {solved[label].core_share:.0%}" for label, _ in rows)
         notes.append(f"- With walls and infill: voxels {solved[rows[0][0]].h:.3g} mm; share of the volume that is infill: {shares}")
+    notes += [
+        f"- Load around an axis, {name!r}: {m}-fold symmetry used; a turn counts when at most {SYMMETRY_MISS:.1%} of sampled "
+        f"surface points move more than {SYMMETRY_MM:g} mm off the part or change between held and free"
+        for name, m in solution.symmetry
+    ]
     notes += [f"- **Warning: {w}.**" for w in warnings]
     if solution.model.dropped > 0.001 * len(solution.model.el):  # a few stray voxels of a stair step do not matter
         notes.append(f"- **Warning: only the largest solid body was analysed, {solution.model.dropped} voxels left out.**")

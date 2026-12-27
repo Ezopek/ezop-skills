@@ -60,7 +60,7 @@ Slicer settings, materials, supports, calibration and printer operation belong t
 
 ## Bundled helpers
 
-`scripts/apply_reviewed_paint_cleanup.py` and `scripts/verify_3mf_paint_cleanup.py` apply and independently verify a reviewed set of whole-face paint relabels on a 3MF sibling (standard library only, tested on synthetic files). Read the source and `--help`, and confirm the file layout matches before use; see `references/paint-label-repair.md` for the supported case and limits. 
+`scripts/apply_reviewed_paint_cleanup.py` and `scripts/verify_3mf_paint_cleanup.py` apply and independently verify a reviewed set of whole-face paint relabels on a 3MF sibling (standard library only, tested on synthetic files). Read the source and `--help`, and confirm the file layout matches before use; see `references/paint-label-repair.md` for the supported case and limits.
 
 `scripts/print_strength.py` (solver: `scripts/print_strength_fem.py`) compares build poses of a part under a stated load, counting walls, top and bottom layers and infill, and exports the turned STL; it needs numpy, scipy, trimesh and others that `uv run` installs from its header, checks its grid size before allocating, and is tested on generated geometry. Read `references/print-orientation-and-strength.md` before use.
 

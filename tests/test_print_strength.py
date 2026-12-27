@@ -14,6 +14,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.dont_write_bytecode = True
@@ -106,7 +107,7 @@ class Hub(unittest.TestCase):
             scored = solution.blocks[0][3]
             raw = ps.tensor(solution.arrays["s_0_0_0"][scored] * 20)
             poses = {"flat": FLAT, "x": ALONG_X, "y": ALONG_Y, "45": np.array([0.7071, 0, 0.7071])}
-            raw_peak = float(np.hypot(*ps.demand(raw, np.array([FLAT], np.float32).T)).max())
+            raw_peak = float(np.hypot(*ps.demand(raw, np.array([FLAT], np.float32).T, 0.5)[:2]).max())
             layer_peak = float(ps.voxel_demand(solution, FLAT)["layer"].max())  # the flat score is in-layer tension
             results[h] = ({name: score(n) for name, n in poses.items()}, raw_peak, layer_peak)
         (coarse, raw_coarse, layer_coarse), (fine, raw_fine, layer_fine) = results[1.0], results[0.5]
@@ -171,6 +172,43 @@ class Hub(unittest.TestCase):
         for n in ([0, 0, 1], [1, 0, 0], [0.5, 0.3, 0.81], [-0.4, 0.8, 0.45]):
             n = np.array(n, float) / np.linalg.norm(n)
             self.assertAlmostEqual(short_score(n) / long_score(n), 1, delta=0.03, msg=str(n))
+
+
+def stresses(corners, k):
+    """A solution holding only these corner stresses (p, 8, Voigt 6): what scoring reads, no solve."""
+    scored = np.ones(len(corners), bool)
+    return SimpleNamespace(
+        spec={"material": {"k": k}},
+        model=SimpleNamespace(el=np.zeros((len(corners), 3))),
+        states=lambda: iter([(0, [np.eye(3)], scored, corners.astype(np.float32))]),
+    )
+
+
+class Rule(unittest.TestCase):
+    def test_tilted_coupons_come_out_close_to_the_published_ones(self):
+        # CNC Kitchen PLA, MPa by angle from lying flat; X 63 and Z 31 are the two inputs
+        published = {0: 63, 30: 44, 45: 40, 60: 36, 90: 31}
+        for degrees, measured in published.items():
+            a = np.array([np.cos(np.radians(degrees)), 0, np.sin(np.radians(degrees))])  # the pull in the print frame
+            voigt = [a[0] ** 2, a[1] ** 2, a[2] ** 2, a[0] * a[1], a[1] * a[2], a[0] * a[2]]
+            strength = 63 / ps.Scorer(stresses(np.tile(voigt, (1, 8, 1)), 31 / 63))(ps.UP)
+            print(f"\n  {degrees} deg: {strength:.1f} MPa (published {measured})", end="")
+            self.assertAlmostEqual(strength / measured, 1, delta=0.001 if degrees in (0, 90) else 0.15, msg=f"{degrees} deg")
+
+    def test_pruned_and_unpruned_scores_agree_and_voxels_use_the_same_rule(self):
+        random = np.random.default_rng(1)
+        corners = random.normal(size=(3000, 8, 6)) * random.lognormal(0, 1, size=(3000, 1, 1))
+        directions = ps.sphere(20)
+        for k in (0.3, 0.5, 1.2):
+            solution = stresses(corners, k)
+            scorer = ps.Scorer(solution)
+            self.assertLess(len(scorer.groups[0][2]), corners.size // 6, "nothing was pruned")
+            t = ps.tensor(corners.astype(np.float32).reshape(-1, 6))
+            floor = float(np.linalg.eigvalsh(t)[:, -1].max())
+            for n in directions:
+                everything = max(floor, float(ps.demand(t, n.astype(np.float32)[:, None], k)[3].max()))
+                self.assertAlmostEqual(scorer(n) / everything, 1, delta=1e-5)
+            self.assertAlmostEqual(ps.voxel_demand(solution, directions[3])["value"].max() / scorer(directions[3]), 1, delta=1e-5)
 
 
 class Structure(unittest.TestCase):
@@ -291,7 +329,7 @@ class Poses(unittest.TestCase):
         self.assertIn("load states x elements, limit 500,000", report)
         self.assertNotIn("grid cells", report)
 
-    def test_the_verdict_does_not_claim_less_support_when_it_needs_more(self):
+    def test_a_pose_no_clearly_stronger_than_the_files_does_not_cost_support(self):
         def pose(n, kind, d, support):
             rotation = trimesh.geometry.align_vectors(n, [0, 0, 1])
             return dict(n=np.array(n, float), kind=kind, D=d, support=support, contact=100.0, height=10.0, rotation=rotation)
@@ -303,9 +341,23 @@ class Poses(unittest.TestCase):
         (self.folder / "load.json").write_text(json.dumps({**PLATE_CASE, "solid": True}))
         with mock.patch.object(ps, "candidates", return_value=(own, pool)):
             verdict = ps.analyse(part, self.folder / "load.json", self.folder / "out", log=quiet)["verdict"]
-        self.assertIn("as strong as the file's pose.", verdict)
-        self.assertNotIn("less support", verdict)
-        self.assertIn("30 cm3 of support (file pose: 5)", verdict)
+        self.assertTrue(verdict.startswith("Keep the pose you have"), verdict)
+
+    def test_the_report_names_the_symmetry_and_a_refused_screen_names_a_larger_h(self):
+        case = json.loads(json.dumps(PLATE_CASE))
+        case["solid"] = True
+        case["cases"][0]["around"] = {"axis": [1, 0, 0]}
+        code, output = run("analyse", plate(), case, self.folder)
+        self.assertEqual(code, 0, output)
+        self.assertIn("-fold symmetry used; a turn counts when at most 0.5% of sampled", (self.folder / "out" / "report.md").read_text())
+        case["cases"][0]["loads"][0] = {"region": case["cases"][0]["loads"][0]["region"], "force_N": 10, "set": "any"}
+        with mock.patch.object(ps, "MAX_STATE_ELEMENTS", 50_000):
+            code, output = run("analyse", plate(), case, self.folder)
+        self.assertEqual(code, 2, output)
+        larger = output.split("or --h ")[1].split()[0]
+        with mock.patch.object(ps, "MAX_STATE_ELEMENTS", 50_000):
+            code, output = run("analyse", plate(), case, self.folder, "--h", larger)
+        self.assertNotIn("over budget", output)
 
     def test_a_painted_3mf_is_refused(self):
         plain = self.folder / "plain.3mf"
