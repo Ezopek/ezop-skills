@@ -470,19 +470,23 @@ def candidates(mesh, score, supports):
 def select(own, pool):
     """Strongest, fewest supports and in between; "keep" when the file's pose is as strong and needs no more support.
 
-    Returns (keep, [(label, pose)]); the first entry is the recommendation.
+    Returns (keep, [(label, pose)]); the first entry is the recommendation. A tilted pose has no face on the bed and
+    never leads: one clearly stronger than every resting pose is an extra last entry.
     """
+    tilted = [p for p in pool if p["kind"] == "tilted"]
+    pool = [p for p in pool if p["kind"] != "tilted"] or tilted  # or: nothing rests on a face within the bed
     low = min(p["D"] for p in pool)
     strongest = min((p for p in pool if p["D"] <= low * EQUAL), key=lambda p: (p["support"], p["D"]))
     least = min(p["support"] for p in pool)
     fewest = min((p for p in pool if p["support"] <= least + 0.5), key=lambda p: (p["D"], p["support"]))
     keep = own is not None and own["D"] <= low * EQUAL and own["support"] <= strongest["support"] + 0.5
+    extra = [("stronger if tilted", p) for p in tilted if p["D"] * EQUAL < low]
     if keep:
         offered = [("keep as is", own)]
         if fewest["support"] < own["support"] - 0.5:
             offered.append(("fewest supports", fewest))
-        return keep, offered
-    offered = [("strongest", strongest)]
+        return keep, offered + extra
+    offered = [("strongest resting" if extra else "strongest", strongest)]
     if fewest is not strongest:
         offered.append(("fewest supports", fewest))
         span_d, span_s = fewest["D"] - strongest["D"], strongest["support"] - fewest["support"]
@@ -494,7 +498,7 @@ def select(own, pool):
             middle = [p for p in pool if p["D"] < fewest["D"] / EQUAL and p["support"] < strongest["support"] - 0.5]
             if middle and cost(best := min(middle, key=cost)) < 1:
                 offered.append(("in between", best))
-    return keep, offered
+    return keep, offered + extra
 
 
 def describe(p):
@@ -819,7 +823,7 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
         shortlist = [p for _, p in offered]
         if own is not None and not any(p is own for p in shortlist):
             shortlist.append(own)
-        others = [p for p in pool if p is not own]
+        others = [p for p in pool if p is not own and p["kind"] != "tilted"]
         if others:  # without a rival, "keep the pose" could never be overturned by the walls and infill
             rival = min(others, key=lambda p: p["D"])
             if not any(p is rival for p in shortlist):
@@ -837,7 +841,8 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
     best = offered[0][1]
 
     if keep:
-        verdict = "Keep the pose you have: no other pose is meaningfully stronger without costing more support."
+        others = "pose resting on a face" if "stronger if tilted" in dict(offered) else "other pose"
+        verdict = f"Keep the pose you have: no {others} is meaningfully stronger without costing more support."
     elif own is None:
         verdict = f"Print it {describe(best)}; the file's own pose does not fit the bed."
     else:
@@ -846,6 +851,13 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
         verdict = f"Print it {describe(best)}: {gain} the file's pose."
         if best["support"] > own["support"] + 0.5:  # so that keeping the pose stays an informed choice
             verdict += f" It costs about {best['support']:.0f} cm3 of support (file pose: {own['support']:.0f})."
+    tilted = dict(offered).get("stronger if tilted")
+    if tilted:
+        bed_contact = "no bed contact" if tilted["contact"] < 1 else f"only {tilted['contact']:.0f} mm2 of bed contact"
+        verdict += (
+            f" Also possible: {describe(tilted)}, about {best['D'] / tilted['D']:.1f} times stronger than that, with about "
+            f"{tilted['support']:.0f} cm3 of support and {bed_contact}; consider it only if the corner cannot be reinforced."
+        )
 
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -858,7 +870,7 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
         names[label] = path.name
 
     rows = list(offered)
-    for label, p in (("file pose, for comparison", own), ("best other pose, for comparison", rival)):
+    for label, p in (("file pose, for comparison", own), ("best other resting pose, for comparison", rival)):
         if p is not None and not any(p is q for _, q in rows):
             rows.append((label, p))
     solved = {label: checked[tuple(p["n"])][1] if checked else solution for label, p in rows}

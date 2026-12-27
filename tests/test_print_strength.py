@@ -228,7 +228,7 @@ class Poses(unittest.TestCase):
         self.assertIn("No breaking load is given", report)
         self.assertIn("Times weaker, with walls and infill", report)
         self.assertIn("Modelled as: 3 walls", report)
-        self.assertIn("best other pose, for comparison", report)
+        self.assertIn("best other resting pose, for comparison", report)
         self.assertNotIn("Holds about", report)
         for name in ("part-keep-as-is.stl", "weak-spots.png", "result.npz"):
             self.assertTrue((self.folder / "out" / name).is_file(), name)
@@ -267,6 +267,26 @@ class Poses(unittest.TestCase):
             heights = source.vertices @ direction
             np.testing.assert_allclose(np.sort(turned.vertices[:, 2]), np.sort(heights - heights.min()), atol=1e-4)
         self.assertTrue((self.folder / "out" / f"part-{label.replace(' ', '-')}.stl").is_file())
+
+    def test_a_tilted_pose_that_wins_on_score_does_not_take_the_headline(self):
+        ends = [(24, 6, 6), (6, 24, 6), (6, 6, 24)]  # three arms at right angles, each pulled along itself
+        part = self.folder / "part.stl"
+        trimesh.boolean.union([box([0, 0, 0], end) for end in ends], engine="manifold").export(part)
+        cases = []
+        for axis in range(3):
+            face = [[0, 0, 0], list(ends[axis])]
+            face[0][axis] = face[1][axis]
+            cases.append({"name": f"arm {axis}", "loads": [{"region": {"box": face}, "force_N": 20, "direction": np.eye(3)[axis].tolist()}]})
+        (self.folder / "load.json").write_text(json.dumps({"wall_mm": 4, "fixed": [{"box": [[0, 0, 0], [6, 6, 6]]}], "cases": cases}))
+        result = ps.analyse(part, self.folder / "load.json", self.folder / "out", log=quiet)
+        offered = dict(result["offered"])
+        tilted, own = offered["stronger if tilted"], offered["keep as is"]
+        print(f"\n  resting {own['D']:.2f}, tilted {tilted['D']:.2f}")
+        self.assertGreater(own["D"] / tilted["D"], ps.EQUAL)
+        self.assertEqual(result["offered"][0], ("keep as is", own))
+        self.assertTrue(result["verdict"].startswith("Keep the pose you have"), result["verdict"])
+        self.assertIn("consider it only if the corner cannot be reinforced", result["verdict"])
+        self.assertTrue((self.folder / "out" / "part-stronger-if-tilted.stl").is_file())
 
     def test_5_an_oversized_request_is_refused_before_allocation(self):
         with mock.patch.object(ps.fem, "voxelise", side_effect=AssertionError("allocated")):

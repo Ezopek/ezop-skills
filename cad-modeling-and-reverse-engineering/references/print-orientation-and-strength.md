@@ -37,8 +37,8 @@ Output goes to `<part>-strength/` beside the part, or `-o DIR`; the source is ne
 
 - Two figures per pose. **Times weaker, solid screen**: every candidate pose, as solid plastic. **Times weaker, with walls and infill**: only the listed poses, each voxelised in its own print frame. The choice, the STLs and the weak spots follow the second; act on it.
 - Poses within 1.15 count as equal: on a generated flanged hub the score moved by up to 6 % between voxel size h and h/2, and on a thin-walled real part a pose ratio moved by about 16 % between a too coarse and an adequate grid, slightly outside this band.
-- Offered: the strongest, the one with the fewest supports, and one in between when it keeps most of both. **Keep as is** means the file's pose is in the equal band and needs no more support.
-- A **tilted** pose is offered only when clearly stronger than the resting faces near it; it needs feet or fins (`design-and-fit-gates.md`, section 1.1) and often much support. Weigh that before recommending it.
+- Offered, from the file's pose and the resting faces: the strongest, the one with the fewest supports, and one in between when it keeps most of both. **Keep as is** means the file's pose is in the equal band and needs no more support.
+- A **tilted** pose never leads (unless no resting pose fits the bed). One clearly stronger than every resting pose is an extra row, `stronger if tilted`, with its STL and a sentence in the verdict. It has no face on the bed, needs feet or fins (`design-and-fit-gates.md`, section 1.1) and often much support, and its lead rests on a single peak that another way of measuring can erase. Consider it only if the corner cannot be reinforced.
 - The score is the single worst point, so it follows stress concentrations. A sharp inside corner raises it; that is where printed parts start to split, but read the picture to see how local it is.
 - Support volume, contact area and height compare poses; they are not the slicer's numbers.
 - A warning "walls under-resolved, ranking only" means the budget forced less than two voxels across `wall_mm`.
@@ -58,6 +58,7 @@ Output goes to `<part>-strength/` beside the part, or `-o DIR`; the source is ne
 - Voxel size `wall_mm / 3` while that stays under 150,000 elements, otherwise `/ 2`, otherwise `/ 1` with the warning above; `--h` overrides.
 - In both passes stress is fitted linearly over a 2 mm window around each voxel and read at the voxel corners, so bending reaches its surface value and single-voxel peaks are smoothed. Fixed and loaded zones, grown by 2 mm, are not scored.
 - For a build direction n: pull across layers is the tension part of n·S·n, shear is what remains of S·n; D(n) is the largest of `sqrt(pull² + shear²) / (Z/X)` and the largest principal tension. Candidates are the file's pose, stable resting faces and 306 directions on the sphere.
+- When a long stretch of the part is held by the clamp and carries nothing (a long hub gripped for most of its height), analyse a copy cut a few millimetres into the clamped zone: that allows finer voxels and resolved skins. The cut must lie inside the fixed region. Take support, bed contact and the STL from the full part, and ignore a pose that rests on the cut face.
 - Safeguards: voxels come from 2D sections, never point-in-mesh tests; cells and elements are estimated and refused before allocation (12 million cells, 300,000 elements), load states are capped, threads are 4 and process memory 12 GiB. The screen of a part with about 90,000 elements takes one to two minutes; the check with walls and infill, `any` loads and low symmetry multiply that, to several minutes.
 
 ## Strength by filament type
