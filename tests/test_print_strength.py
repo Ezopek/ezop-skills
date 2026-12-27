@@ -174,13 +174,13 @@ class Hub(unittest.TestCase):
             self.assertAlmostEqual(short_score(n) / long_score(n), 1, delta=0.03, msg=str(n))
 
 
-def stresses(corners, k):
+def stresses(corners, k, turns=(np.eye(3),)):
     """A solution holding only these corner stresses (p, 8, Voigt 6): what scoring reads, no solve."""
     scored = np.ones(len(corners), bool)
     return SimpleNamespace(
         spec={"material": {"k": k}},
         model=SimpleNamespace(el=np.zeros((len(corners), 3))),
-        states=lambda: iter([(0, [np.eye(3)], scored, corners.astype(np.float32))]),
+        states=lambda: iter([(0, list(turns), scored, corners.astype(np.float32))]),
     )
 
 
@@ -199,19 +199,31 @@ class Rule(unittest.TestCase):
         random = np.random.default_rng(1)
         corners = random.normal(size=(3000, 8, 6)) * random.lognormal(0, 1, size=(3000, 1, 1))
         directions = ps.sphere(20)
+        turns = [ps.turn(angle, {"axis": [1, 2, 3]})[:3, :3] for angle in (0, 90, 200)]
         for k in (0.3, 0.5, 1.2):
-            solution = stresses(corners, k)
+            solution = stresses(corners, k, turns)
             scorer = ps.Scorer(solution)
             self.assertLess(len(scorer.groups[0][2]), corners.size // 6, "nothing was pruned")
             t = ps.tensor(corners.astype(np.float32).reshape(-1, 6))
             floor = float(np.linalg.eigvalsh(t)[:, -1].max())
             for n in directions:
-                everything = max(floor, float(ps.demand(t, n.astype(np.float32)[:, None], k)[3].max()))
+                turned = np.array([r.T @ n for r in turns], np.float32).T
+                everything = max(floor, float(ps.demand(t, turned, k)[3].max()))
                 self.assertAlmostEqual(scorer(n) / everything, 1, delta=1e-5)
             self.assertAlmostEqual(ps.voxel_demand(solution, directions[3])["value"].max() / scorer(directions[3]), 1, delta=1e-5)
 
 
 class Structure(unittest.TestCase):
+    def test_graded_infill_runs_from_the_surface_to_the_deepest_point(self):
+        grid = np.ones((41, 41, 41), bool)
+        density = ps.fem.infill_density(grid, 0.5, 0.2, 0.08)
+        self.assertAlmostEqual(density[0, 20, 20], 0.2 - 0.12 * 0.5 / 20.5, delta=1e-9)  # half a voxel deep
+        self.assertAlmostEqual(density[20, 20, 20], 0.08, delta=1e-9)
+        self.assertAlmostEqual(density.mean(), 0.2 - 0.12 / 4, delta=0.004)  # mean depth of a cube is a quarter
+        self.assertTrue((ps.fem.infill_density(grid, 0.5, 0.15, 0.15) == 0.15).all())
+        self.assertEqual(ps.read_print({"print": {"infill": 0.4}})["infill_interior"], 0.4)
+        self.assertEqual(ps.read_print({})["infill_interior"], 0.08)
+
     def test_walls_and_skins_take_their_share_of_a_box_at_any_voxel_size(self):
         expected = 10 * 10 * 4 - (10 - 2 * 1.0) ** 2 * (4 - 2 * 0.8)  # all but the infill core
         for h in (0.4, 0.5):
@@ -288,6 +300,7 @@ class Poses(unittest.TestCase):
         self.assertIn("No breaking load is given", report)
         self.assertIn("Times weaker, with walls and infill", report)
         self.assertIn("Modelled as: 3 walls", report)
+        self.assertIn("graded from 20% at the surface to 8% at the deepest point", report)
         self.assertIn("best other resting pose, for comparison", report)
         self.assertNotIn("Holds about", report)
         for name in ("part-keep-as-is.stl", "weak-spots.png", "result.npz"):
@@ -342,6 +355,7 @@ class Poses(unittest.TestCase):
         with mock.patch.object(ps, "candidates", return_value=(own, pool)):
             verdict = ps.analyse(part, self.folder / "load.json", self.folder / "out", log=quiet)["verdict"]
         self.assertTrue(verdict.startswith("Keep the pose you have"), verdict)
+        self.assertIn("about 1.2 times, with about 100 cm3 of support (file pose: 5)", verdict)  # the bands stack
 
     def test_the_report_names_the_symmetry_and_a_refused_screen_names_a_larger_h(self):
         case = json.loads(json.dumps(PLATE_CASE))

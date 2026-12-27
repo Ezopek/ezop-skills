@@ -58,6 +58,15 @@ def wall_share(grid, h, wall, top, bottom):
     return np.where(grid, share[reach:-reach, reach:-reach, reach:-reach], 0)
 
 
+def infill_density(grid, h, surface, interior):
+    """Infill density of each voxel: `surface` at the part's surface, `interior` at its deepest point, linear in the
+    distance to the nearest surface in between (top and bottom included)."""
+    if surface == interior:
+        return np.full(grid.shape, float(surface))
+    depth = np.where(grid, distance_transform_edt(np.pad(grid, 1))[1:-1, 1:-1, 1:-1] - 0.5, 0)
+    return surface + (interior - surface) * depth / max(depth.max(), 1e-9)
+
+
 def _element(h):
     """Stiffness of one cube (incompatible modes condensed out) and its centre-stress matrix."""
     lam, mu = E_MPA * NU / ((1 + NU) * (1 - 2 * NU)), E_MPA / (2 * (1 + NU))

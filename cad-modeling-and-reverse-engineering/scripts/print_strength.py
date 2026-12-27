@@ -44,7 +44,10 @@ OVERHANG = np.sin(np.radians(50))
 # Strength between layers / within layers, per filament type: published hobby tests, sources in the reference.
 Z_OVER_X = {"PLA": 0.5, "PLA+": 0.55, "PETG": 0.5, "ABS": 0.4, "ABS-chamber": 0.7, "PC": 0.5, "ASA": 0.3}
 # How the part is printed; the load case's "print" overrides, "solid": true switches the structure off.
-PRINT = {"walls": 3, "line_mm": 0.42, "top_layers": 4, "bottom_layers": 4, "layer_mm": 0.2, "infill": 0.15, "infill_exponent": 1.5}
+PRINT = {
+    "walls": 3, "line_mm": 0.42, "top_layers": 4, "bottom_layers": 4, "layer_mm": 0.2,
+    "infill": 0.20, "infill_interior": 0.08, "infill_exponent": 1.5,  # infill at the surface and at the deepest point
+}
 RESOLVE_ANGLES, RESOLVE_WITHIN = 3, 0.9  # load positions solved again with structure: the worst few of the solid screen
 UP = np.array([0.0, 0.0, 1.0])
 KINDS = {
@@ -105,7 +108,9 @@ def read_print(spec):
     if set(given) - set(PRINT):
         raise Refused(f'unknown "print" key {sorted(set(given) - set(PRINT))}: use {", ".join(PRINT)}')
     values = {**PRINT, **given}
-    if min(values.values()) < 0 or values["infill"] > 1 or not values["line_mm"] * values["layer_mm"] > 0:
+    if "infill" in given and "infill_interior" not in given:
+        values["infill_interior"] = values["infill"]  # a lone "infill" means that density everywhere
+    if min(values.values()) < 0 or max(values["infill"], values["infill_interior"]) > 1 or not values["line_mm"] * values["layer_mm"] > 0:
         raise Refused('"print" values must be positive and infill at most 1')
     return values
 
@@ -272,7 +277,8 @@ class Solution:
                 grid, h, structure["walls"] * structure["line_mm"],
                 structure["top_layers"] * structure["layer_mm"], structure["bottom_layers"] * structure["layer_mm"],
             )
-            softness = np.maximum(share + (1 - share) * structure["infill"] ** structure["infill_exponent"], 1e-3)
+            infill = fem.infill_density(grid, h, structure["infill"], structure["infill_interior"])
+            softness = np.maximum(share + (1 - share) * infill ** structure["infill_exponent"], 1e-3)
         held = fixed_test(spec, tolerance)
         self.model = model = fem.Model(grid, lo, h, lambda p: held(trimesh.transform_points(p, source)), softness)
         self.grid, self.lo = grid, lo
@@ -645,7 +651,7 @@ def weak_spots(solution, field, most=3):
             kind, stress = "shear", np.hypot(pull, shear)
         else:
             kind, stress = "corner" if tree and tree.query(where)[0] <= WINDOW_MM else "wall", np.hypot(pull, shear)
-        spots.append(dict(at=where, demand=field["value"][i], stress=stress, kind=kind, case=case["name"]))
+        spots.append(dict(at=where, demand=field["value"][i], stress=stress, within=within, kind=kind, case=case["name"]))
     return spots
 
 
@@ -793,9 +799,16 @@ def report_text(name, spec, verdict, notes, rows, names, spots):
             "walls, skins and infill at the worst load positions of that screen. The choice, the STLs and the weak spots "
             "follow the figures with walls and infill."
         )
+    if structure:
+        infill = f"{structure['infill']:.0%} infill"
+        if structure["infill_interior"] != structure["infill"]:
+            infill = (
+                f"infill graded from {structure['infill']:.0%} at the surface to {structure['infill_interior']:.0%} at the deepest point "
+                "(linear in the distance to the surface, as OrcaSlicer's Adaptive density)"
+            )
     printed = (
         f"{structure['walls']} walls of {structure['line_mm']:g} mm, {structure['top_layers']} top and {structure['bottom_layers']} bottom "
-        f"layers of {structure['layer_mm']:g} mm, {structure['infill']:.0%} infill (its stiffness taken as density^{structure['infill_exponent']:g}, an assumption)"
+        f"layers of {structure['layer_mm']:g} mm, {infill} (stiffness of infill taken as density^{structure['infill_exponent']:g}, an assumption)"
         if structure
         else "solid plastic"
     )
@@ -812,7 +825,9 @@ def report_text(name, spec, verdict, notes, rows, names, spots):
         for number, s in enumerate(spots[label], 1):
             at = ", ".join(f"{v:.1f}" for v in s["at"])
             lines.append(
-                f"{number}. {KINDS[s['kind']]} at source [{at}] mm: {s['stress']:.1f} MPa under {s['case']!r}"
+                f"{number}. {KINDS[s['kind']]} at source [{at}] mm: {s['stress']:.1f} MPa"
+                + ("" if s["kind"] == "bulk" else f" with {s['within']:.1f} MPa of tension within the layers")
+                + f" under {s['case']!r}"
                 + (f", breaks first at about {strength / s['demand']:.1f} times this load" if strength else "")
             )
     lines += ["", 'For each kind of spot see "Strengthening fixes" in references/print-orientation-and-strength.md.']
@@ -868,6 +883,15 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
     if keep:
         others = "pose resting on a face" if "stronger if tilted" in dict(offered) else "other pose"
         verdict = f"Keep the pose you have: no {others} is meaningfully stronger without costing more support."
+        # the two equal bands can stack: name a resting pose that is stronger than the file's by more than one
+        seen = [p for p, _ in checked.values()] if checked else pool
+        stronger = [p for p in seen if p["kind"] != "tilted" and p["D"] * EQUAL < own["D"]]
+        if stronger:
+            p = min(stronger, key=lambda p: (p["D"], p["support"]))
+            verdict += (
+                f" Stronger, if the support is worth it: {describe(p)}, about {own['D'] / p['D']:.1f} times, with about "
+                f"{p['support']:.0f} cm3 of support (file pose: {own['support']:.0f})."
+            )
     elif own is None:
         verdict = f"Print it {describe(best)}; the file's own pose does not fit the bed."
     else:
