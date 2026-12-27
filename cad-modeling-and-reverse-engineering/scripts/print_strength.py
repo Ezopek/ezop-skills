@@ -8,7 +8,8 @@
     uv run print_strength.py mark PART LOAD.json      picture of the fixed and loaded zones, to confirm the load case
     uv run print_strength.py analyse PART LOAD.json   report.md, weak-spots.png, result.npz, one STL per offered pose
 
-Linear, isotropic, solid: it compares poses and finds weak spots; it does not guarantee a breaking load.
+Linear and isotropic, with walls, top and bottom layers and infill: it compares poses and finds weak spots; it does not
+guarantee a breaking load.
 The load-case format and the method are in references/print-orientation-and-strength.md.
 """
 import os
@@ -41,6 +42,9 @@ THIRD_ELEMENTS = 150_000  # wall / 3 only while it stays this small (minutes mat
 OVERHANG = np.sin(np.radians(50))
 # Strength between layers / within layers, per filament type: published hobby tests, sources in the reference.
 Z_OVER_X = {"PLA": 0.5, "PLA+": 0.55, "PETG": 0.5, "ABS": 0.4, "ABS-chamber": 0.7, "PC": 0.5, "ASA": 0.3}
+# How the part is printed; the load case's "print" overrides, "solid": true switches the structure off.
+PRINT = {"walls": 3, "line_mm": 0.42, "top_layers": 4, "bottom_layers": 4, "layer_mm": 0.2, "infill": 0.15, "infill_exponent": 1.5}
+RESOLVE_ANGLES, RESOLVE_WITHIN = 3, 0.9  # load positions solved again with structure: the worst few of the solid screen
 UP = np.array([0.0, 0.0, 1.0])
 KINDS = {
     "bulk": "bending or tension within layers",
@@ -91,10 +95,24 @@ def read_material(given):
     return {"name": kind, "k": Z_OVER_X[kind], "X_MPa": None}
 
 
+def read_print(spec):
+    """The print structure of a load case, or None for plain solid plastic."""
+    if spec.get("solid"):
+        return None
+    given = spec.get("print", {})
+    if set(given) - set(PRINT):
+        raise Refused(f'unknown "print" key {sorted(set(given) - set(PRINT))}: use {", ".join(PRINT)}')
+    values = {**PRINT, **given}
+    if min(values.values()) < 0 or values["infill"] > 1 or not values["line_mm"] * values["layer_mm"] > 0:
+        raise Refused('"print" values must be positive and infill at most 1')
+    return values
+
+
 def read_case(path):
     spec = json.loads(Path(path).read_text(encoding="utf8"))
     try:
         spec["material"] = read_material(spec.get("material", {}))
+        spec["print"] = read_print(spec)
         regions = list(spec["fixed"])
         for case in spec["cases"]:
             case["name"]
@@ -205,61 +223,86 @@ def symmetry(mesh, around, fixed):
 
 
 class Solution:
-    """Unit solves of every load (at every load position), linearised once; states are superposed on demand."""
+    """Unit solves of every load (at every load position), linearised once; states are superposed on demand.
 
-    def __init__(self, mesh, spec, h, log=print):
+    As the screen: solid plastic in the source frame. As the check of one pose: voxels in that pose's print frame
+    (`pose`, source to print), walls, skins and infill from `structure`, and only the given load positions
+    (`chosen`: (case index, rotation of the load) pairs). Loads, regions and `centres` stay in source coordinates.
+    """
+
+    def __init__(self, mesh, spec, h, log=print, pose=None, structure=None, chosen=None):
         self.spec, self.h, self.mesh = spec, h, mesh
+        pose = np.eye(4) if pose is None else pose
+        source = np.linalg.inv(pose)
         tolerance = 0.6 * h
-        plan = []  # (case, rotations for the print direction, positions of the load)
-        total = 0
-        for case in spec["cases"]:
-            turns, positions = [np.eye(3)], [np.eye(4)]
-            if "around" in case:
-                # The load at any angle = a few load positions within one symmetry sector, times the symmetry turns.
-                m = symmetry(mesh, case["around"], fixed_test(spec, tolerance))
-                positions = [turn(i * 360 / TURNS, case["around"]) for i in range(TURNS // m)]
-                turns = [turn(j * 360 / m, case["around"])[:3, :3] for j in range(m)]
-                log(f"{case['name']}: {m}-fold symmetry, {len(positions)} load position(s)")
-            total += len(positions) * int(np.prod([len(combos(load)) for load in case["loads"]]))
-            plan.append((case, turns, positions))
+        plan = []  # (case index, load position, turns of the symmetric part that go with it)
+        if chosen is None:
+            for c, case in enumerate(spec["cases"]):
+                turns, positions = [np.eye(4)], [np.eye(4)]
+                if "around" in case:
+                    # The load at any angle = a few load positions within one symmetry sector, times the symmetry turns.
+                    m = symmetry(mesh, case["around"], fixed_test(spec, tolerance))
+                    positions = [turn(i * 360 / TURNS, case["around"]) for i in range(TURNS // m)]
+                    turns = [turn(j * 360 / m, case["around"]) for j in range(m)]
+                    log(f"{case['name']}: {m}-fold symmetry, {len(positions)} load position(s)")
+                plan += [(c, position, turns) for position in positions]
+        else:
+            plan = [(c, position, [np.eye(4)]) for c, position in chosen]
         _, elements = fem.estimate(mesh, h)
+        total = sum(int(np.prod([len(combos(load)) for load in spec["cases"][c]["loads"]])) for c, _, _ in plan)
         if total * elements > MAX_STATE_ELEMENTS:
             raise Refused(f"{total} load states x {elements:,} elements is over budget: use fewer 'any' loads or cases")
 
-        grid, lo = fem.voxelise(mesh, h)
-        self.model = model = fem.Model(grid, lo, h, fixed_test(spec, tolerance))
+        turned = mesh.copy()
+        turned.apply_transform(pose)
+        grid, lo = fem.voxelise(turned, h)
+        softness = None
+        if structure:
+            share = fem.wall_share(
+                grid, h, structure["walls"] * structure["line_mm"],
+                structure["top_layers"] * structure["layer_mm"], structure["bottom_layers"] * structure["layer_mm"],
+            )
+            softness = np.maximum(share + (1 - share) * structure["infill"] ** structure["infill_exponent"], 1e-3)
+        held = fixed_test(spec, tolerance)
+        self.model = model = fem.Model(grid, lo, h, lambda p: held(trimesh.transform_points(p, source)), softness)
         self.grid, self.lo = grid, lo
-        if model.dropped:
-            log(f"warning: kept the largest solid body, dropped {model.dropped}")
-        self.centres = lo + (model.el + 0.5) * h
+        if model.dropped > 0.001 * len(model.el):
+            log(f"warning: kept the largest solid body, left out {model.dropped} voxels")
+        centres = lo + (model.el + 0.5) * h
+        self.centres = trimesh.transform_points(centres, source)
+        solid = share[tuple(model.el.T)] >= 0.5 if structure else np.ones(len(model.el), bool)
+        self.core_share = 1 - (share[tuple(model.el.T)].mean() if structure else 1)
         log(f"h {h:.3g} mm, {len(model.el):,} elements, {int(model.fixed.sum()):,} held nodes")
-        window = fem.Window(model.el, h, WINDOW_MM)
-        near_fixed = cKDTree(model.nodes[model.fixed]).query(self.centres)[0] <= WINDOW_MM
+        window = fem.Window(model.el, h, WINDOW_MM, solid)
+        near_fixed = cKDTree(model.nodes[model.fixed]).query(centres)[0] <= WINDOW_MM
+        nodes_source = trimesh.transform_points(model.nodes, source)
         self.blocks, self.arrays = [], {}  # arrays: unit displacements and stresses for result.npz
-        for c, (case, turns, positions) in enumerate(plan):
-            for p, position in enumerate(positions):
-                unit, loaded = [], np.zeros(len(model.nodes), bool)
-                for i, load in enumerate(case["loads"]):
-                    home = trimesh.transform_points(model.nodes, np.linalg.inv(position))
-                    nodes = inside(load["region"], home, tolerance) & ~model.fixed
-                    if nodes.sum() <= 3:
-                        raise Refused(f"{case['name']}: a load region selects {int(nodes.sum())} free voxel nodes; enlarge it")
-                    loaded |= nodes
-                    base = np.eye(3) if load["set"] == "any" else [np.array(load["direction"], float) / np.linalg.norm(load["direction"])]
-                    fits = []
-                    for j, direction in enumerate(base):
-                        force = np.zeros_like(model.nodes)
-                        force[nodes] = position[:3, :3] @ direction / nodes.sum()
-                        u, stress = model.solve(force)
-                        self.arrays[f"u_{c}_{p}_{i}_{j}"] = u.astype(np.float32)
-                        self.arrays[f"s_{c}_{p}_{i}_{j}"] = stress.astype(np.float32)
-                        fits.append(window.fit(stress).astype(np.float32))
-                        log(f"  solved {case['name']}: position {p}, load {i}, direction {j}")
-                    unit.append(np.array(fits))
-                scored = ~near_fixed & (cKDTree(model.nodes[loaded]).query(self.centres)[0] > WINDOW_MM)
-                if not scored.any():
-                    raise Refused(f"{case['name']}: nothing is left to score outside the fixed and loaded zones")
-                self.blocks.append((case, turns, unit, scored))
+        self.positions = []  # per block: (case index, load position)
+        for p, (c, position, turns) in enumerate(plan):
+            case = spec["cases"][c]
+            unit, loaded = [], np.zeros(len(model.nodes), bool)
+            for i, load in enumerate(case["loads"]):
+                home = trimesh.transform_points(nodes_source, np.linalg.inv(position))
+                nodes = inside(load["region"], home, tolerance) & ~model.fixed
+                if nodes.sum() <= 3:
+                    raise Refused(f"{case['name']}: a load region selects {int(nodes.sum())} free voxel nodes; enlarge it")
+                loaded |= nodes
+                base = np.eye(3) if load["set"] == "any" else [np.array(load["direction"], float) / np.linalg.norm(load["direction"])]
+                fits = []
+                for j, direction in enumerate(base):
+                    force = np.zeros_like(model.nodes)
+                    force[nodes] = pose[:3, :3] @ position[:3, :3] @ direction / nodes.sum()
+                    u, stress = model.solve(force)
+                    self.arrays[f"u_{p}_{i}_{j}"] = u.astype(np.float32)
+                    self.arrays[f"s_{p}_{i}_{j}"] = stress.astype(np.float32)
+                    fits.append(window.fit(stress).astype(np.float32))
+                    log(f"  solved {case['name']}: position {p}, load {i}, direction {j}")
+                unit.append(np.array(fits))
+            scored = solid & ~near_fixed & (cKDTree(model.nodes[loaded]).query(centres)[0] > WINDOW_MM)
+            if not scored.any():
+                raise Refused(f"{case['name']}: nothing is left to score outside the fixed and loaded zones")
+            self.blocks.append((case, [t[:3, :3] for t in turns], unit, scored))
+            self.positions.append((c, position, turns))
 
     def states(self):
         """Yield (block index, turns, scored, corner stresses (scored, 8, 6)) for every load state."""
@@ -460,6 +503,44 @@ def describe(p):
     return f"{kind} (source [{up}] points up)"
 
 
+def worst_positions(solution, n):
+    """The load positions that decide D(n) in the screen: [(case index, rotation of the load)], worst first."""
+    k = solution.spec["material"]["k"]
+    values = {}
+    for b, turns, _, corners in solution.states():
+        c, position, spins = solution.positions[b]
+        case = solution.spec["cases"][c]
+        t = tensor(corners.reshape(-1, 6))
+        pulls, shears = demand(t, np.array([r.T @ n for r in turns], np.float32).T)
+        both = np.sqrt(pulls**2 + shears**2).max(0) / k
+        tension = np.linalg.eigvalsh(t)[:, -1].max()
+        axis = np.array(case["around"]["axis"], float) if "around" in case else None
+        along = axis is not None and abs(axis @ n) / np.linalg.norm(axis) > 0.999
+        for j, value in enumerate(both[:1] if along else both):  # turns about n itself are all the same print
+            score = (max(float(value), float(tension)), float(value))  # in-layer tension ties positions: layers decide
+            values[b, j] = max(values.get((b, j), (0, 0)), score)
+    ranked = sorted(values, key=values.get, reverse=True)[:RESOLVE_ANGLES]
+    chosen = []
+    for b, j in ranked:
+        if values[b, j][0] >= RESOLVE_WITHIN * values[ranked[0]][0]:
+            c, position, spins = solution.positions[b]
+            chosen.append((c, spins[j] @ position))
+    return chosen
+
+
+def structure_h(mesh, h, structure):
+    """Voxels for the structured check: fine enough for the thinnest skin if the budget allows, else h and a warning."""
+    skins = [structure["walls"] * structure["line_mm"], structure["top_layers"] * structure["layer_mm"], structure["bottom_layers"] * structure["layer_mm"]]
+    wanted = min([h] + [skin / 2 for skin in skins if skin > 0])
+    cells, elements = fem.estimate(mesh, wanted)
+    if wanted == h or (cells <= MAX_CELLS and elements <= MAX_ELEMENTS):
+        return wanted, ""
+    return h, (
+        f"skins not resolved: that needs voxels of {wanted:.2g} mm ({elements:,} elements, limit {MAX_ELEMENTS:,}), "
+        f"so the figures with structure use {h:.3g} mm and are only approximate"
+    )
+
+
 # ---------------------------------------------------------------- weak spots
 
 
@@ -506,11 +587,11 @@ def weak_spots(solution, field, most=3):
     for i in order:
         if field["value"][i] < 0.6 * field["value"][order[0]] or len(spots) == most:
             break
-        case, turns = solution.blocks[field["block"][i]][:2]
+        case = solution.blocks[field["block"][i]][0]
         where = solution.centres[i]
 
         def same(point):
-            if len(turns) == 1:
+            if "around" not in case:
                 return np.linalg.norm(where - point) < apart
             axis = np.array(case["around"]["axis"], float) / np.linalg.norm(case["around"]["axis"])
             center = np.array(case["around"].get("center", [0, 0, 0]), float)
@@ -598,14 +679,14 @@ def mark_picture(mesh, spec, h, path):
     plt.close(figure)
 
 
-def spot_picture(solution, columns, path):
-    """columns: (title, pose, voxel demand, spots); one shared colour scale of pull and shear across layers."""
+def spot_picture(mesh, columns, path):
+    """columns: (title, pose, voxel centres, voxel demand, spots); one shared colour scale of pull and shear across layers."""
     plt = pyplot()
-    triangles = fine_triangles(solution.mesh)
-    nearest = cKDTree(solution.centres).query(triangles.mean(1))[1]
-    top = max(max(field["layer"].max() for _, _, field, _ in columns), 1e-9)
+    triangles = fine_triangles(mesh)
+    top = max(max(field["layer"].max() for _, _, _, field, _ in columns), 1e-9)
     figure = plt.figure(figsize=(6 * len(columns), 11))
-    for c, (title, pose, field, spots) in enumerate(columns):
+    for c, (title, pose, centres, field, spots) in enumerate(columns):
+        nearest = cKDTree(centres).query(triangles.mean(1))[1]
         moved = trimesh.transform_points(triangles.reshape(-1, 3), pose["rotation"]).reshape(-1, 3, 3)
         colours = plt.cm.turbo(np.clip(field["layer"][nearest] / top, 0, 1))[:, :3]
         colours[field["value"][nearest] == 0] = 0.75  # not scored
@@ -638,31 +719,47 @@ def export_stl(mesh, rotation, path):
 
 
 def report_text(name, spec, verdict, notes, rows, names, spots):
-    material = spec["material"]
+    material, structure = spec["material"], spec["print"]
     strength = material["X_MPa"]
     applied = max(load["force_N"] for c in spec["cases"] for load in c["loads"])
-    reference = min(p["D"] for label, p in rows if label != "file pose, for comparison")
+    listed = [p for label, p in rows if label != "file pose, for comparison"]
     lines = [f"# Print pose: {name}", "", verdict, ""]
     header = ["Choice", "Pose", "Times weaker than the strongest", "Support (cm3)", "Bed contact (mm2)", "Height (mm)", "STL"]
+    if structure:
+        header[2] = "Times weaker, with walls and infill"
+        header.insert(3, "Times weaker, solid screen")
     if strength:
         header.insert(3, "Holds about (N, estimate)")
     lines += ["| " + " | ".join(header) + " |", "|---" * len(header) + "|"]
     for label, p in rows:
-        cells = [label, describe(p), f"{p['D'] / reference:.2f}", f"{p['support']:.1f}", f"{p['contact']:.0f}", f"{p['height']:.0f}", names.get(label, "-")]
+        cells = [label, describe(p), f"{p['D'] / min(q['D'] for q in listed):.2f}", f"{p['support']:.1f}", f"{p['contact']:.0f}", f"{p['height']:.0f}", names.get(label, "-")]
+        if structure:
+            cells.insert(3, f"{p['solid_D'] / min(q['solid_D'] for q in listed):.2f}")
         if strength:
             cells.insert(3, f"{applied * strength / p['D']:.0f}")
         lines.append("| " + " | ".join(cells) + " |")
     lines += [""]
     if strength:
-        lines.append(
-            f"The load is the {applied:g} N case scaled up to your X and Z; solid-part model, trust it within a factor of two at best."
-        )
+        lines.append(f"The load is the {applied:g} N case scaled up to your X and Z; a voxel model, trust it within a factor of two at best.")
     else:
         lines.append("No breaking load is given: that needs your own measured X_MPa and Z_MPa in the load case.")
+    if structure:
+        lines.append(
+            "All candidate poses were screened as solid plastic; the poses listed here were solved again with their own "
+            "walls, skins and infill at the worst load positions of that screen. The choice, the STLs and the weak spots "
+            "follow the figures with walls and infill."
+        )
+    printed = (
+        f"{structure['walls']} walls of {structure['line_mm']:g} mm, {structure['top_layers']} top and {structure['bottom_layers']} bottom "
+        f"layers of {structure['layer_mm']:g} mm, {structure['infill']:.0%} infill (its stiffness taken as density^{structure['infill_exponent']:g}, an assumption)"
+        if structure
+        else "solid plastic"
+    )
     lines += [
         f"Poses within {EQUAL} of each other count as equally strong. Support figures compare poses; they are not the slicer's number.",
         "",
         f"- Use: {spec.get('use', 'not stated')}",
+        f"- Modelled as: {printed}",
         f"- Material: {material['name']}, strength between layers / within layers = {material['k']:.2f}",
         *notes,
     ]
@@ -680,14 +777,38 @@ def report_text(name, spec, verdict, notes, rows, names, spots):
     return "\n".join(lines) + "\n"
 
 
+def check_structure(mesh, spec, solid, poses, h, log):
+    """Solve each pose again with its own walls, skins and infill: {pose direction: (pose with that D, solution)}."""
+    checked = {}
+    for p in poses:
+        log(f"checking with walls and infill: {describe(p)}")
+        solution = Solution(mesh, spec, h, log, p["rotation"], spec["print"], worst_positions(solid, p["n"]))
+        d = Scorer(solution)(UP)
+        solution.arrays = {}
+        checked[tuple(p["n"])] = ({**p, "D": d, "solid_D": p["D"]}, solution)
+    return checked
+
+
 def analyse(part, case, out, h=None, bed=270.0, log=print):
     start = time.time()
     mesh, spec = read_mesh(part), read_case(case)
     h, warning = choose_h(mesh, spec.get("wall_mm"), h)
+    warnings = [warning] if warning else []
     solution = Solution(mesh, spec, h, log)
     log("scoring poses")
     own, pool = candidates(mesh, Scorer(solution), Supports(mesh, bed))
     keep, offered = select(own, pool)
+    checked = {}
+    if spec["print"]:
+        fine, warning = structure_h(mesh, h, spec["print"])
+        warnings += [warning] if warning else []
+        shortlist = [p for _, p in offered]
+        if own is not None and not any(p is own for p in shortlist):
+            shortlist.append(own)
+        checked = check_structure(mesh, spec, solution, shortlist, fine, log)
+        printed = {key: value[0] for key, value in checked.items()}
+        own = printed[tuple(own["n"])] if own is not None else None
+        keep, offered = select(own, [printed[tuple(p["n"])] for p in shortlist])
     best = offered[0][1]
 
     if keep:
@@ -714,15 +835,19 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
     rows = list(offered)
     if own is not None and not any(p is own for _, p in rows):
         rows.append(("file pose, for comparison", own))
-    fields = {label: voxel_demand(solution, p["n"]) for label, p in rows}
-    spots = {label: weak_spots(solution, field) for label, field in fields.items()}
-    spot_picture(solution, [(label, p, fields[label], spots[label]) for label, p in rows], out / "weak-spots.png")
+    solved = {label: checked[tuple(p["n"])][1] if checked else solution for label, p in rows}
+    directions = {label: UP if checked else p["n"] for label, p in rows}
+    fields = {label: voxel_demand(solved[label], directions[label]) for label, _ in rows}
+    spots = {label: weak_spots(solved[label], fields[label]) for label, _ in rows}
+    spot_picture(mesh, [(label, p, solved[label].centres, fields[label], spots[label]) for label, p in rows], out / "weak-spots.png")
 
     notes = [f"- Voxels {h:.3g} mm, {len(solution.model.el):,} elements, window {WINDOW_MM:g} mm, {time.time() - start:.0f} s"]
-    if warning:
-        notes.append(f"- **Warning: {warning}.**")
-    if solution.model.dropped:
-        notes.append(f"- **Warning: only the largest solid body was analysed, {solution.model.dropped} dropped.**")
+    if checked:
+        shares = ", ".join(f"{label} {solved[label].core_share:.0%}" for label, _ in rows)
+        notes.append(f"- With walls and infill: voxels {solved[rows[0][0]].h:.3g} mm; share of the volume that is infill: {shares}")
+    notes += [f"- **Warning: {w}.**" for w in warnings]
+    if solution.model.dropped > 0.001 * len(solution.model.el):  # a few stray voxels of a stair step do not matter
+        notes.append(f"- **Warning: only the largest solid body was analysed, {solution.model.dropped} voxels left out.**")
     (out / "report.md").write_text(report_text(Path(part).name, spec, verdict, notes, rows, names, spots), encoding="utf8")
     np.savez_compressed(
         out / "result.npz",
@@ -733,12 +858,14 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
         nodes=solution.model.nodes,
         load_case=json.dumps(spec),
         pose_direction=np.array([p["n"] for p in pool]),
-        pose_demand=np.array([p["D"] for p in pool]),
+        pose_demand_solid=np.array([p["D"] for p in pool]),
         pose_support_cm3=np.array([p["support"] for p in pool]),
+        checked_direction=np.array([p["n"] for _, p in rows]),
+        checked_demand=np.array([p["D"] for _, p in rows]),
         **solution.arrays,
     )
     log(f"{verdict}\nwrote {out / 'report.md'} in {time.time() - start:.0f} s")
-    return dict(verdict=verdict, keep=keep, offered=offered, pool=pool, spots=spots, warning=warning)
+    return dict(verdict=verdict, keep=keep, offered=offered, pool=pool, rows=rows, spots=spots, warnings=warnings)
 
 
 def main(argv=None):

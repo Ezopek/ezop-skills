@@ -83,7 +83,7 @@ class Beam(unittest.TestCase):
         case = spec([{"box": [[0, 0, 0], [0, 6, 4]]}], [load({"box": [[40, 0, 0], [40, 6, 4]]}, [0, 0, -1], 10.0)])
         for h in (1.0, 0.5):
             solution = ps.Solution(cantilever(), case, h, quiet)
-            nodes, u = solution.model.nodes, solution.arrays["u_0_0_0_0"] * 10
+            nodes, u = solution.model.nodes, solution.arrays["u_0_0_0"] * 10
             deflection = -u[nodes[:, 0] > 40 - 1e-6, 2].mean()
             _, _, scored, corners = next(solution.states())
             centres = solution.centres[scored]
@@ -103,7 +103,7 @@ class Hub(unittest.TestCase):
         for h in (1.0, 0.5):
             solution, score = solve(flanged_hub(), case, h)
             scored = solution.blocks[0][3]
-            raw = ps.tensor(solution.arrays["s_0_0_0_0"][scored] * 20)
+            raw = ps.tensor(solution.arrays["s_0_0_0"][scored] * 20)
             poses = {"flat": FLAT, "x": ALONG_X, "y": ALONG_Y, "45": np.array([0.7071, 0, 0.7071])}
             raw_peak = float(np.hypot(*ps.demand(raw, np.array([FLAT], np.float32).T)).max())
             results[h] = ({name: score(n) for name, n in poses.items()}, raw_peak)
@@ -149,6 +149,31 @@ class Hub(unittest.TestCase):
             self.assertAlmostEqual(short_score(n) / long_score(n), 1, delta=0.03, msg=str(n))
 
 
+class Structure(unittest.TestCase):
+    def test_walls_and_skins_take_their_share_of_a_box_at_any_voxel_size(self):
+        expected = 10 * 10 * 4 - (10 - 2 * 1.0) ** 2 * (4 - 2 * 0.8)  # all but the infill core
+        for h in (0.4, 0.5):
+            grid, _ = ps.fem.voxelise(box([0, 0, 0], [10, 10, 4]), h)
+            share = ps.fem.wall_share(grid, h, 1.0, 0.8, 0.8)
+            print(f"\n  h={h}: {share.sum() * h**3:.1f} mm3 printed solid, expected {expected:.1f}")
+            self.assertAlmostEqual(share.sum() * h**3 / expected, 1, delta=0.03)
+
+    def test_ranking_of_two_variants_does_not_depend_on_the_infill_law(self):
+        gusset = trimesh.PointCloud([[x, y, z] for y in (0, 20) for x, z in ((3.5, 3.5), (12, 3.5), (3.5, 12))]).convex_hull
+        variants = {"plain": l_bracket(), "gusset": trimesh.boolean.union([l_bracket(), gusset], engine="manifold")}
+        case = spec(L_CASE["fixed"], L_CASE["cases"][0]["loads"], wall=4)
+        case["cases"][0]["loads"][0].setdefault("set", "fixed")
+        values = {}
+        for exponent in (1, 2):
+            structure = {**ps.PRINT, "infill_exponent": exponent}
+            for name, mesh in variants.items():
+                solution = ps.Solution(mesh, case, 0.5, quiet, structure=structure)
+                self.assertGreater(solution.core_share, 0.1, "the arms must hold some infill")
+                values[name, exponent] = ps.Scorer(solution)(ps.UP)
+            print(f"\n  exponent {exponent}: plain {values['plain', exponent]:.2f}, gusset {values['gusset', exponent]:.2f}")
+            self.assertLess(values["gusset", exponent] * 1.15, values["plain", exponent])
+
+
 def run(command, mesh, case, folder, *extra):
     part, load_case = folder / "part.stl", folder / "load.json"
     mesh.export(part)
@@ -185,14 +210,19 @@ class Poses(unittest.TestCase):
         report = (self.folder / "out" / "report.md").read_text()
         self.assertIn("Keep the pose you have", report)
         self.assertIn("No breaking load is given", report)
+        self.assertIn("Times weaker, with walls and infill", report)
+        self.assertIn("Modelled as: 3 walls", report)
         self.assertNotIn("Holds about", report)
         for name in ("part-keep-as-is.stl", "weak-spots.png", "result.npz"):
             self.assertTrue((self.folder / "out" / name).is_file(), name)
 
     def test_4_own_x_and_z_add_the_load_estimate(self):
-        code, output = run("analyse", plate(), {**PLATE_CASE, "material": {"X_MPa": 55, "Z_MPa": 30}}, self.folder)
+        code, output = run("analyse", plate(), {**PLATE_CASE, "material": {"X_MPa": 55, "Z_MPa": 30}, "solid": True}, self.folder)
         self.assertEqual(code, 0, output)
-        self.assertIn("Holds about (N, estimate)", (self.folder / "out" / "report.md").read_text())
+        report = (self.folder / "out" / "report.md").read_text()
+        self.assertIn("Holds about (N, estimate)", report)
+        self.assertIn("Modelled as: solid plastic", report)
+        self.assertNotIn("walls and infill", report)
 
     def test_4_and_6_l_bracket_lies_on_its_side_and_the_stl_is_turned_that_way(self):
         part = self.folder / "part.stl"
@@ -200,10 +230,12 @@ class Poses(unittest.TestCase):
         (self.folder / "load.json").write_text(json.dumps(L_CASE))
         result = ps.analyse(part, self.folder / "load.json", self.folder / "out", log=quiet)
         label, best = result["offered"][0]
-        upright = next(p["D"] for p in result["pool"] if p["kind"] == "file")
-        print(f"\n  upright {upright:.2f}, best {best['D']:.2f}, up {np.round(best['n'], 2)}")
+        upright = dict(result["rows"])["file pose, for comparison"]
+        print(f"\n  solid screen: upright {upright['solid_D']:.2f}, best {best['solid_D']:.2f}; "
+              f"walls and infill: {upright['D']:.2f}, {best['D']:.2f}; up {np.round(best['n'], 2)}")
         self.assertFalse(result["keep"])
-        self.assertGreater(upright / best["D"], 1.25)
+        self.assertGreater(upright["solid_D"] / best["solid_D"], 1.25)
+        self.assertGreater(upright["D"] / best["D"], 1.25)
         self.assertGreater(abs(best["n"][1]), 0.99, "lying on a side face")
         self.assertIn("layer pull", " ".join(ps.KINDS[s["kind"]] for s in result["spots"]["file pose, for comparison"]))
 

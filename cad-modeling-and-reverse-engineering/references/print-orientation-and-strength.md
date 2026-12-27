@@ -2,7 +2,7 @@
 
 `scripts/print_strength.py` (solver in `scripts/print_strength_fem.py`) answers, for one part under one load: which build pose is stronger, where the layers would part, and gives an STL already turned to that pose. "Keep the pose you have" is a normal answer.
 
-It is a linear, isotropic, solid, static model with ideal clamps. Use it to **compare** poses or variants of one part and to locate weak spots. It does not model walls and infill, contact, impact, fatigue or creep, and it does not promise a breaking load.
+It is a linear, isotropic, static model with ideal clamps that counts walls, top and bottom layers and infill. Use it to **compare** poses or variants of one part and to locate weak spots. It does not model infill patterns, the weakness between neighbouring lines, contact, impact, fatigue or creep, and it does not promise a breaking load.
 
 ## Run
 
@@ -30,24 +30,35 @@ Output goes to `<part>-strength/` beside the part, or `-o DIR`; the source is ne
 - `set`: `fixed` (the direction as given), `either_sign` (also reversed), `any` (26 directions, no `direction` needed).
 - Loads in one case act together. Cases are alternatives; the worst counts.
 - `"around": {"axis": [0, 0, 1], "center": [0, 0, 0]}` on a case: the load may act at any angle about that axis. The script checks which turns leave part and clamps unchanged and solves the remaining load positions, so a part with little symmetry takes several times longer.
+- `print`: how the part is printed. Defaults, each overridable: `{"walls": 3, "line_mm": 0.42, "top_layers": 4, "bottom_layers": 4, "layer_mm": 0.2, "infill": 0.15, "infill_exponent": 1.5}`. `"solid": true` (at the top level) models plain solid plastic instead. Ask what the user really prints with.
 - `material`: a `type` (table below; PLA if omitted), or your own measured `X_MPa` (printed lying) and `Z_MPa` (printed standing). Only own values add a breaking-load estimate to the report.
 
 ## Reading the result
 
-- **Times weaker than the strongest** is the figure to act on. Poses within 1.15 count as equal: on a generated flanged hub the score moved by up to 6 % between voxel size h and h/2, and on a thin-walled real part pose ratios moved by up to 15 % between a too coarse and an adequate grid.
+- Two figures per pose. **Times weaker, solid screen**: every candidate pose, as solid plastic. **Times weaker, with walls and infill**: only the listed poses, each voxelised in its own print frame. The choice, the STLs and the weak spots follow the second; act on it.
+- Poses within 1.15 count as equal: on a generated flanged hub the score moved by up to 6 % between voxel size h and h/2, and on a thin-walled real part pose ratios moved by up to 15 % between a too coarse and an adequate grid.
 - Offered: the strongest, the one with the fewest supports, and one in between when it keeps most of both. **Keep as is** means the file's pose is in the equal band and needs no more support.
 - A **tilted** pose is offered only when clearly stronger than the resting faces near it; it needs feet or fins (`design-and-fit-gates.md`, section 1.1) and often much support. Weigh that before recommending it.
 - The score is the single worst point, so it follows stress concentrations. A sharp inside corner raises it; that is where printed parts start to split, but read the picture to see how local it is.
 - Support volume, contact area and height compare poses; they are not the slicer's numbers.
 - A warning "walls under-resolved, ranking only" means the budget forced less than two voxels across `wall_mm`.
 
+## Print structure
+
+- The screen solves the part as solid and ranks all candidate poses. The offered poses and the file's pose are then solved again in their print frame: walls run along the layer outlines, skins under and over open space, so the field differs from pose to pose. A pose the screen dropped is not rechecked.
+- Each voxel gets the share of it lying within the wall or skin depth, and stiffness `share + (1 - share) × infill^1.5`. The exponent is an **assumption** (no measurement behind it); the tests check that exponents 1 and 2 rank two variants the same way, not that the values are right.
+- Only voxels that are at least half wall or skin are fitted and scored: a fit across a soft core reads stress wrong.
+- Of the load positions of the screen, only the worst (at most three, within 90 % of the worst) are solved again.
+- Skins need voxels of at most half their thickness (0.4 mm for four 0.2 mm layers). When the budget does not allow that, the report says so: the figures with structure then come from the screen's coarser voxels and are approximate.
+- Slicers often fill narrow gaps solid, so thin features are closer to solid than modelled. Extra walls around slots or holes stiffen a part but also add plastic: judge a saving by sliced grams, not by removed volume.
+
 ## Method and budget
 
 - Voxel grid of 8-node bricks with incompatible bending modes, one conjugate-gradient solve per load direction and position, smoothed-aggregation multigrid.
 - Voxel size `wall_mm / 3` while that stays under 150,000 elements, otherwise `/ 2`, otherwise `/ 1` with the warning above; `--h` overrides.
-- Stress is fitted linearly over a 2 mm window around each voxel and read at the voxel corners, so bending reaches its surface value and single-voxel peaks are smoothed. Fixed and loaded zones, grown by 2 mm, are not scored.
+- In both passes stress is fitted linearly over a 2 mm window around each voxel and read at the voxel corners, so bending reaches its surface value and single-voxel peaks are smoothed. Fixed and loaded zones, grown by 2 mm, are not scored.
 - For a build direction n: pull across layers is the tension part of n·S·n, shear is what remains of S·n; D(n) is the largest of `sqrt(pull² + shear²) / (Z/X)` and the largest principal tension. Candidates are the file's pose, stable resting faces and 306 directions on the sphere.
-- Safeguards: voxels come from 2D sections, never point-in-mesh tests; cells and elements are estimated and refused before allocation (12 million cells, 300,000 elements), load states are capped, threads are 4 and process memory 12 GiB. A part of about 90,000 elements takes one to two minutes; `any` loads and low symmetry multiply that.
+- Safeguards: voxels come from 2D sections, never point-in-mesh tests; cells and elements are estimated and refused before allocation (12 million cells, 300,000 elements), load states are capped, threads are 4 and process memory 12 GiB. The screen of a part with about 90,000 elements takes one to two minutes; the check with walls and infill, `any` loads and low symmetry multiply that, to several minutes.
 
 ## Strength by filament type
 
@@ -71,7 +82,7 @@ The report names the kind of each weak spot. Change a named sibling, never the s
 
 | Kind of spot | Try |
 |---|---|
-| Layer pull at an inside corner | An offered pose that loads the corner less; a fillet or chamfer in the geometry. More walls change nothing where the section already prints solid. |
+| Layer pull at an inside corner | An offered pose that loads the corner less; a fillet or chamfer in the geometry, **tall** across the layers rather than wide (see below). More walls change nothing where the section already prints solid. |
 | Layer pull across a thin wall | Another pose; a thicker wall or a rib; better layer adhesion (temperature, layer height); splitting the part so each piece lies well. |
 | Bending or tension within layers | A thicker section; wider lines and more walls. |
 | Shear along layers | Another pose; better layer adhesion. |
@@ -87,4 +98,7 @@ Measured process tips:
 | Oven annealing of PLA | tensile +7.5 %, standing hooks unchanged | up to 10 % size change; does not help layer adhesion, do not use for that | [annealing](https://www.cnckitchen.com/blog/better-performing-3d-prints-with-annealing-but-part-1-pla) |
 | PETG annealed in plaster | standing hooks 36 to 100 kg | hard to remove; PLA lost over 30 % | [plaster](https://www.cnckitchen.com/blog/annealing-3d-prints-in-plaster) |
 
-No measurement was found in the pages read for part-cooling fan, walls against infill, screws or rods in compression, extra cut-outs or fillets. See also `design-and-fit-gates.md`, section 1; slicer settings and material behaviour belong to the printing workflow.
+No measurement was found in the pages read for part-cooling fan, walls against infill, screws or rods in compression, extra cut-outs or fillets.
+
+A model comparison, not a print test (rim pull on one flanged hub, worst layer, solid and with walls and infill alike): a 1.5 × 1.5 mm chamfer at the corner cut the pull across layers by about 45 %, one 1.5 mm out and 3 mm up by about 60-70 %; 5 mm up added little.
+ See also `design-and-fit-gates.md`, section 1; slicer settings and material behaviour belong to the printing workflow.

@@ -1,4 +1,4 @@
-"""Voxel finite elements behind print_strength.py: 8-node bricks with incompatible bending modes, isotropic, linear, solid.
+"""Voxel finite elements behind print_strength.py: 8-node bricks with incompatible bending modes, isotropic, linear, with a relative stiffness per voxel.
 
 Voigt order of every stress array: xx, yy, zz, xy, yz, xz. Import only; the caller caps the BLAS threads and the grid size.
 """
@@ -6,7 +6,7 @@ import numpy as np
 import pyamg
 import scipy.sparse as sp
 import shapely
-from scipy.ndimage import correlate1d, label
+from scipy.ndimage import correlate1d, distance_transform_edt, label
 
 E_MPA, NU = 3000.0, 0.35  # stresses under given forces do not depend on E; displacements do
 CORNERS = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]])
@@ -33,6 +33,28 @@ def voxelise(mesh, h):
         for polygon in section.polygons_full:
             grid[:, :, k] |= shapely.contains_xy(polygon, local[..., 0], local[..., 1])
     return grid, lo
+
+
+def wall_share(grid, h, wall, top, bottom):
+    """Share of each voxel inside the printed walls or skins, for a grid whose third axis is the build direction.
+
+    Walls are `wall` mm in from the outline of each layer, skins `top` / `bottom` mm under / over open space. A voxel
+    cut by that depth counts by the share inside, so a coarse grid keeps the right amount of solid material.
+    """
+    reach = int(np.ceil(max(top, bottom) / h)) + 1
+    padded = np.pad(grid, reach)
+    share = np.zeros(padded.shape)
+
+    def inside(thickness, depth):
+        return np.clip((thickness - depth) / h + 0.5, 0, 1)
+
+    for k in range(padded.shape[2]):
+        if padded[:, :, k].any():
+            share[:, :, k] = inside(wall, (distance_transform_edt(padded[:, :, k]) - 0.5) * h)
+    for thickness, way in ((top, -1), (bottom, 1)):
+        for i in range(1, reach + 1):
+            share = np.maximum(share, ~np.roll(padded, way * i, axis=2) * inside(thickness, (i - 0.5) * h))
+    return np.where(grid, share[reach:-reach, reach:-reach, reach:-reach], 0)
 
 
 def _element(h):
@@ -67,12 +89,13 @@ def _element(h):
 class Model:
     """Assembled and preconditioned once; every load is then one conjugate-gradient solve."""
 
-    def __init__(self, grid, lo, h, fixed):
+    def __init__(self, grid, lo, h, fixed, stiffness_share=None):
+        """stiffness_share: per grid voxel, stiffness relative to solid plastic (infill); None means solid."""
         parts, count = label(grid)
         self.dropped = 0
         if count > 1:
             keep = np.bincount(parts.ravel())[1:].argmax() + 1
-            self.dropped, grid = count - 1, parts == keep
+            self.dropped, grid = int(grid.sum() - (parts == keep).sum()), parts == keep  # voxels left out
         self.h, self.lo = h, lo
         self.el = np.argwhere(grid)
         if not len(self.el):
@@ -83,11 +106,13 @@ class Model:
         self.nodes = np.stack([ids // (m[1] * m[2]), ids // m[2] % m[1], ids % m[2]], 1) * h + lo
         self.dof = (inverse.reshape(-1, 8)[..., None] * 3 + np.arange(3)).reshape(-1, 24).astype(np.int32)
         stiffness, self.stress_matrix = _element(h)
+        self.share = np.ones(len(self.el)) if stiffness_share is None else stiffness_share[tuple(self.el.T)]
         nd = 3 * len(ids)
         a = sp.csr_matrix((nd, nd))
         for start in range(0, len(self.el), 20000):  # in pieces, to keep the assembly peak low
             d = self.dof[start : start + 20000]
-            a += sp.csr_matrix((np.tile(stiffness.ravel(), len(d)), (np.repeat(d, 24, 1).ravel(), np.tile(d, (1, 24)).ravel())), shape=(nd, nd))
+            values = (self.share[start : start + 20000, None] * stiffness.ravel()).ravel()
+            a += sp.csr_matrix((values, (np.repeat(d, 24, 1).ravel(), np.tile(d, (1, 24)).ravel())), shape=(nd, nd))
         self.fixed = fixed(self.nodes)
         if self.fixed.sum() <= 10:
             raise ValueError(f"the fixed regions hold only {int(self.fixed.sum())} voxel nodes; enlarge them")
@@ -108,24 +133,27 @@ class Model:
         x[self.free] = self.ml.solve(force.ravel()[self.free], tol=1e-7, accel="cg", maxiter=400, residuals=residuals)
         if not residuals[-1] <= 1e-6 * residuals[0]:
             raise ValueError(f"solver did not converge (relative residual {residuals[-1] / residuals[0]:.1e}); is every solid region held?")
-        return x.reshape(-1, 3), x[self.dof] @ self.stress_matrix.T
+        return x.reshape(-1, 3), self.share[:, None] * (x[self.dof] @ self.stress_matrix.T)
 
 
 class Window:
     """First-order least-squares fit of a voxel field over the solid voxels of a cube of side `size` mm around each voxel.
 
+    `use` limits the fit to some voxels (the printed walls and skins: a fit across a soft core reads wrong).
+
     A voxel cut by the window edge counts by the share inside, so the window has the same physical size at every h
     (never fewer than three voxels). The fit keeps membrane and bending stress and removes the corner peak.
     """
 
-    def __init__(self, el, h, size):
+    def __init__(self, el, h, size, use=None):
         reach = max(1, int(np.ceil(size / 2 / h - 0.5 - 1e-9)))
         self.offset = np.arange(-reach, reach + 1) * h
         self.weight = np.clip(size / 2 / h - np.abs(np.arange(-reach, reach + 1)) + 0.5, 0.25, 1)
         self.index = tuple((el - el.min(0)).T)
         self.shape = tuple(el.max(0) - el.min(0) + 1)
+        self.use = np.ones(len(el)) if use is None else use.astype(float)
         mask = np.zeros(self.shape)
-        mask[self.index] = 1
+        mask[self.index] = self.use
         powers = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
         m = np.zeros((len(el), 4, 4))
         cache = {}
@@ -136,7 +164,8 @@ class Window:
                     cache[p] = self._moment(mask, p)
                 m[:, i, j] = cache[p]
         for i in range(1, 4):  # a wall one voxel thick has no slope across it: ridge instead of a singular system
-            m[:, i, i] += 1e-3 * h * h * m[:, 0, 0]
+            m[:, i, i] += 1e-3 * h * h * m[:, 0, 0] + 1e-12
+        m[:, 0, 0] += 1e-12
         self.inverse = np.linalg.inv(m)
         self.powers = powers
 
@@ -150,7 +179,7 @@ class Window:
         rhs = np.zeros((len(values), 4, values.shape[1]))
         dense = np.zeros(self.shape)
         for c in range(values.shape[1]):
-            dense[self.index] = values[:, c]
+            dense[self.index] = values[:, c] * self.use
             for i, p in enumerate(self.powers):
                 rhs[:, i, c] = self._moment(dense, p)
         return self.inverse @ rhs
