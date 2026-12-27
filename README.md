@@ -7,7 +7,7 @@ A small, growing collection of portable agent skills. Each skill is a folder wit
 | Skill | Purpose | Needs |
 |---|---|---|
 | [scope-discipline](scope-discipline/) | Keeps design and planning tied to what you asked for | Nothing |
-| [cad-modeling-and-reverse-engineering](cad-modeling-and-reverse-engineering/) | Geometry: design, edit and reverse-engineer STL, STEP and project 3MF; fit and printability gates | Optional tools named in references; two stdlib Python helpers |
+| [cad-modeling-and-reverse-engineering](cad-modeling-and-reverse-engineering/) | Geometry: design, edit and reverse-engineer STL, STEP and project 3MF; fit and printability gates | Optional tools named in references; two stdlib Python helpers; the print-strength helper needs `uv` or its listed packages |
 | [3d-printing-workflows](3d-printing-workflows/) | Printing: slicer semantics, materials, calibration, diagnostics, storage, printer operation | Optional vendor references; two stdlib Python analysers |
 | [skill-creator](skill-creator/) | Author, test, review and iterate a skill; adapted from the Anthropic skill-creator (Apache-2.0) | Nothing: a manual method; no upstream automation is supplied |
 | [paperclip-work](paperclip-work/) | Hand coordinated work to a Paperclip orchestrator through its MCP server: file it, follow it, relay decisions, instead of leading it in a session | A Paperclip instance and its MCP server |
@@ -36,7 +36,7 @@ Describe your task in natural language. A client that supports skills can pick t
 
 ### cad-modeling-and-reverse-engineering
 
-Owns geometry. It routes by what you have (native source, STEP, STL, project 3MF, physical part or scan) and keeps the safeguards that are easy to lose: never edit an original, state units and frames, verify a feature before editing it, never flatten a painted or multi-part 3MF and call it a colour-preserving delivery, and keep kernel validity, export readback, slicer acceptance and physical fit as separate claims. ScanRuler is an optional tool; the skill says when to prefer it (core rule 2). Two helpers apply and verify reviewed whole-face paint relabels on a 3MF sibling. It gives starting points to test, not universal tolerances, and it does not promise that a printed part fits.
+Owns geometry. It routes by what you have (native source, STEP, STL, project 3MF, physical part or scan) and keeps the safeguards that are easy to lose: never edit an original, state units and frames, verify a feature before editing it, never flatten a painted or multi-part 3MF and call it a colour-preserving delivery, and keep kernel validity, export readback, slicer acceptance and physical fit as separate claims. ScanRuler is an optional tool; the skill says when to prefer it (core rule 2). Two helpers apply and verify reviewed whole-face paint relabels on a 3MF sibling. A third compares the build poses of a functional part under a stated load (walls, top and bottom layers and infill counted), shows where its layers would part and exports the STL turned to the better pose; it is a comparison, not a load rating. It gives starting points to test, not universal tolerances, and it does not promise that a printed part fits.
 
 ### 3d-printing-workflows
 
@@ -115,7 +115,7 @@ See [INSTALLATION.md](INSTALLATION.md). A checkout of this repository is only a 
 
 ## Checking the source
 
-`python3 scripts/check_skills.py` runs offline structural checks (names, frontmatter, links, dependency closure, public-data boundaries) and `python3 -m unittest discover -s tests` exercises the checker and the bundled helpers on synthetic fixtures. These are structure and helper tests, not proof of behaviour in any client.
+`python3 scripts/check_skills.py` runs offline structural checks (names, frontmatter, links, dependency closure, public-data boundaries) and `python3 -m unittest discover -s tests` exercises the checker and the bundled helpers on synthetic fixtures. These are structure and helper tests, not proof of behaviour in any client. The print-strength tests skip there, because they need packages outside the standard library; run them with `uv run tests/test_print_strength.py`.
 
 ## Earlier packages
 
