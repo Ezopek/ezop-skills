@@ -1151,7 +1151,7 @@ def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
             raise Refused(f"{names[i]}: {exc}") from exc
         field = voxel_demand(solution, direction)
         result = dict(
-            D=Scorer(solution)(direction), field=field, centres=solution.centres, spots=weak_spots(solution, field),
+            D=Scorer(solution)(direction), field=field, centres=solution.centres, spots=weak_spots(solution, field, most=12),  # 3 shown, the rest for ties
             printed=solution.printed, symmetry=solution.symmetry, cases={c["name"]: c for c in spec["cases"]},
         )
         return result, solution
@@ -1167,7 +1167,8 @@ def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
     fine = None
     if structure:
         fine, warning = structure_h([(mesh, rotation) for mesh in meshes], spec, chosen, coarse)
-        warnings += [warning] if warning else []
+        if warning:
+            warnings.append(warning if fine else f"{warning}; the grams still count walls and infill")
     if fine:
         corner, base = (source.vertices @ rotation[:3, :3].T).min(0), None
         for i in range(len(meshes)):
@@ -1193,13 +1194,15 @@ def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
     out.mkdir(parents=True, exist_ok=True)
     rows = compare_rows(names, results, changes)
     spot_picture(
-        [(name, mesh, {"rotation": rotation}, r["centres"], r["field"], r["spots"]) for name, mesh, r in zip(names, meshes, results)],
+        [(name, mesh, {"rotation": rotation}, r["centres"], r["field"], r["spots"][:3]) for name, mesh, r in zip(names, meshes, results)],
         out / "compare.png", key="value", changes=[None, *((added, removed) for added, removed, _ in changes)],
         label="demand, as MPa on a part printed lying (estimate)",
     )
     notes = [
         f"- Pose: {'from ' + Path(pose).name if pose else 'as in the file'} (source [{', '.join(f'{v:.2f}' for v in np.round(direction, 2) + 0.0)}] points up)",
-        f"- Modelled as: {print_text(structure)}",
+        f"- Modelled as: {print_text(structure if fine else None)}",
+        f"- Checked: {len(spec.get('keep', []))} keep and {len(spec.get('keep_out', []))} keep_out regions"
+        + ("" if spec.get("keep") or spec.get("keep_out") else " (none given, so fits and clearances were not checked)"),
         f"- Voxels {coarse:.3g} mm solid" + (f", {fine:.3g} mm with walls and infill" if fine else "") + f", the same for every file; {time.time() - start:.0f} s",
         *(
             f"- Load around an axis, {case_name!r}, {name}: {m}-fold symmetry used"
@@ -1231,11 +1234,14 @@ def compare_rows(names, results, changes):
         else:
             verdict = "no real difference"
         where = ""
-        if first["spots"] and result["spots"]:
-            a, b = first["spots"][0], result["spots"][0]
-            at = ", ".join(f"{v:.1f}" for v in b["at"])
-            moved = a["case"] != b["case"] or not same_place(first["cases"][a["case"]], a["at"], b["at"])
-            where = f"moved to [{at}]" if change and moved else f"at [{at}]" if not change else "same place"
+        if result["spots"]:
+            spot = result["spots"][0]
+            where = f"{KINDS[spot['kind']]} at [{', '.join(f'{v:.1f}' for v in spot['at'])}]"
+            if change and first["spots"]:
+                # any source place as bad as its worst counts: mirror twins and other ties are not a move
+                ties = [s for s in first["spots"] if s["demand"] * EQUAL >= first["spots"][0]["demand"]]
+                same = any(s["case"] == spot["case"] and same_place(first["cases"][s["case"]], s["at"], spot["at"]) for s in ties)
+                where = f"{'same place' if same else 'moved'}: {where}"
         summary = f"- {name}: " + (
             f"{verdict}; not a candidate" if broken
             else f"{verdict} (holds about {ratio:.2f} times what the source holds), {grams:+.1f} g, support {support:+.1f} cm3"
@@ -1269,7 +1275,7 @@ def compare_text(names, spec, rows, results, notes, density):
         *notes,
     ]
     for name, result in zip(names, results):
-        lines += ["", f"## Weak spots, {name}", "", *spot_lines(result["spots"], spec["material"]["X_MPa"])]
+        lines += ["", f"## Weak spots, {name}", "", *spot_lines(result["spots"][:3], spec["material"]["X_MPa"])]
     return "\n".join(lines) + "\n"
 
 

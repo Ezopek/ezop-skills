@@ -527,14 +527,14 @@ class Compare(unittest.TestCase):
             self.assertEqual(row["verdict"], "stronger", self.report)
             self.assertGreater(row["ratio"], ps.EQUAL)
             self.assertGreater(row["added"], 100)
-        self.assertIn("moved to", self.rows["chamfer"]["where"])
+        self.assertTrue(self.rows["chamfer"]["where"].startswith("moved: "), self.rows["chamfer"]["where"])
 
     def test_a_slot_in_a_free_tab_is_no_real_difference_and_lighter(self):
         row = self.rows["slot"]
         self.assertEqual(row["verdict"], "no real difference")
         self.assertLess(row["grams"], self.rows["plain"]["grams"])
         self.assertAlmostEqual(row["removed"], 14 * 6 * 4, delta=1)
-        self.assertEqual(row["where"], "same place")
+        self.assertTrue(row["where"].startswith("same place: layer pull at an inside corner at ["), row["where"])
 
     def test_an_identical_copy_gives_one_and_nothing(self):
         row = self.rows["same"]
@@ -544,6 +544,7 @@ class Compare(unittest.TestCase):
     def test_the_report_and_picture_say_how_it_was_modelled(self):
         self.assertIn("graded from 20% at the surface to 8% at the deepest point", self.report)
         self.assertIn("an estimate, not sliced grams", self.report)
+        self.assertIn("Checked: 1 keep and 1 keep_out regions", self.report)
         self.assertIn("## Weak spots, rib.stl", self.report)
         self.assertGreater(self.picture, 10_000)
 
@@ -574,6 +575,34 @@ class CompareRules(unittest.TestCase):
         compared = ps.Solution(wider, case, 2.0, quiet, origin=source.lo, base=source.model.nodes)
         self.assertGreater(alone.model.fixed.sum(), source.model.fixed.sum())
         self.assertEqual(compared.model.fixed.sum(), source.model.fixed.sum())
+
+        def voxels(solution, pick):
+            return {tuple(c) for c in np.round(solution.centres[pick], 3)}
+
+        everywhere = voxels(source, slice(None))
+        self.assertEqual(voxels(compared, compared.blocks[0][3]) & everywhere, voxels(source, source.blocks[0][3]))
+
+    def test_a_tie_in_the_source_is_not_a_move(self):
+        def result(*places):
+            spots = [dict(at=np.array(at, float), demand=16.0, kind="corner", case="push") for at in places]
+            return dict(D=16.0, grams=2.0, support=0.0, spots=spots, cases={"push": {"name": "push"}})
+
+        source = result([4, 12, 5], [4, 0, 5])
+        rows = ps.compare_rows(["part", "twin", "other"], [source, result([4, 0, 5]), result([20, 0, 5])], [(trimesh.Trimesh(), trimesh.Trimesh(), [])] * 2)
+        self.assertEqual(rows[1]["where"], "same place: layer pull at an inside corner at [4.0, 0.0, 5.0]")
+        self.assertTrue(rows[2]["where"].startswith("moved: "), rows[2]["where"])
+
+    def test_without_room_for_walls_and_infill_the_report_says_solid_and_still_counts_them_in_the_grams(self):
+        with mock.patch.object(ps, "structure_h", return_value=(None, "walls and infill were not checked: no room")):
+            code, output = compare(self.folder, {"same": bracket()})
+        self.assertEqual(code, 0, output)
+        report = (self.folder / "out" / "compare.md").read_text()
+        self.assertIn("Modelled as: solid plastic", report)
+        self.assertIn("no room; the grams still count walls and infill", report)
+        grams = float(report.split("| plain.stl |")[1].split("|")[2])
+        solid = 1.24 * bracket().volume / 1000
+        self.assertGreater(grams, 0.5 * solid)
+        self.assertLess(grams, 0.85 * solid)
 
     def test_the_budget_falls_back_for_the_largest_copy(self):
         with mock.patch.object(ps, "MAX_ELEMENTS", 1200):  # the plain part fits the first voxel size, the block does not
