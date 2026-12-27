@@ -19,10 +19,15 @@ def estimate(mesh, h, pose=None):
     return int(cells), int(mesh.volume / h**3)
 
 
-def voxelise(mesh, h):
-    """Occupancy grid from one 2D section per layer (never point-in-mesh tests)."""
+def voxelise(mesh, h, origin=None):
+    """Occupancy grid from one 2D section per layer (never point-in-mesh tests).
+
+    `origin` puts the grid on the lattice through that point, so that meshes compared with each other share voxels.
+    """
     lo = mesh.bounds[0]
-    n = np.maximum(1, np.round(mesh.extents / h).astype(int))
+    if origin is not None:
+        lo = origin + np.floor((lo - origin) / h + 1e-6) * h
+    n = np.maximum(1, np.round((mesh.bounds[1] - lo) / h).astype(int))
     grid = np.zeros(n, bool)
     xy = np.stack(np.meshgrid(lo[0] + (np.arange(n[0]) + 0.5) * h, lo[1] + (np.arange(n[1]) + 0.5) * h, indexing="ij"), -1)
     heights = lo[2] + (np.arange(n[2]) + 0.5) * h

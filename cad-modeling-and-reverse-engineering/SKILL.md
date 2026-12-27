@@ -23,7 +23,7 @@ Slicer settings, materials, supports, calibration and printer operation belong t
 | Fix wrong colour labels on a dense painted mesh | `references/paint-label-repair.md`, then `references/vision-model-review.md` only if a vision model is used |
 | Printable design, tolerance, export and readback gates | `references/design-and-fit-gates.md` |
 | Holder, insert, cradle, clip: clearance and retention | `references/fit-clearance-and-retention.md` |
-| Which way to print a functional part, where its layers would part, an STL turned to that pose | `references/print-orientation-and-strength.md` |
+| Which way to print a functional part, where its layers would part, an STL turned to that pose; whether a chamfer, rib, holes or thinner sections make it stronger or cheaper | `references/print-orientation-and-strength.md` |
 | Measure and rebuild a part from a sample (caps, threads, gears) | `references/physical-reverse-engineering.md` |
 | Physical part or scan, or analysing or adapting an existing mesh, with a live ScanRuler session | `references/scanruler-workflow.md` |
 | Logo or artwork to geometry | `references/logo-artwork-to-geometry.md` |
@@ -62,6 +62,6 @@ Slicer settings, materials, supports, calibration and printer operation belong t
 
 `scripts/apply_reviewed_paint_cleanup.py` and `scripts/verify_3mf_paint_cleanup.py` apply and independently verify a reviewed set of whole-face paint relabels on a 3MF sibling (standard library only, tested on synthetic files). Read the source and `--help`, and confirm the file layout matches before use; see `references/paint-label-repair.md` for the supported case and limits.
 
-`scripts/print_strength.py` (solver: `scripts/print_strength_fem.py`) compares build poses of a part under a stated load, counting walls, top and bottom layers and infill, and exports the turned STL; it needs numpy, scipy, trimesh and others that `uv run` installs from its header, checks its grid size before allocating, and is tested on generated geometry. Read `references/print-orientation-and-strength.md` before use.
+`scripts/print_strength.py` (solver: `scripts/print_strength_fem.py`) compares build poses of a part under a stated load, counting walls, top and bottom layers and infill, exports the turned STL, and compares changed copies of a part with it; it needs numpy, scipy, trimesh and others that `uv run` installs from its header, checks its grid size before allocating, and is tested on generated geometry. Read `references/print-orientation-and-strength.md` before use.
 
 Nothing else is scripted: other procedures describe what to compute, not code to run blindly.
