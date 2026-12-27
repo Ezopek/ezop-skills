@@ -701,12 +701,17 @@ def spot_picture(mesh, columns, path):
         moved = trimesh.transform_points(triangles.reshape(-1, 3), pose["rotation"]).reshape(-1, 3, 3)
         colours = plt.cm.turbo(np.clip(field["layer"][nearest] / top, 0, 1))[:, :3]
         colours[field["value"][nearest] == 0] = 0.75  # not scored
+        points = moved.reshape(-1, 3)
+        size, middle = np.ptp(points, axis=0).max(), (points.min(0) + points.max(0)) / 2
         for row, elev in enumerate((28, -28)):
             ax = figure.add_subplot(2, len(columns), row * len(columns) + c + 1, projection="3d", computed_zorder=False)
             draw(ax, moved, colours, elev, -60)
             for number, spot in enumerate(spots, 1):
                 at = trimesh.transform_points([spot["at"]], pose["rotation"])[0]
-                ax.text(*at, str(number), fontsize=14, fontweight="bold", zorder=10, bbox=dict(boxstyle="circle", fc="white", alpha=0.85))
+                out = (at - middle) * [1, 1, 0]
+                tag = at + size * (0.18 * out / (np.linalg.norm(out) or 1) + [0, 0, 0.15 if elev > 0 else -0.15])
+                ax.plot(*np.stack([at, tag], 1), color="black", linewidth=0.8, zorder=9)  # the number must not hide the spot
+                ax.text(*tag, str(number), fontsize=14, fontweight="bold", zorder=10, bbox=dict(boxstyle="circle", fc="white", alpha=0.85))
             ax.set_title(f"{title}, seen from {'above' if elev > 0 else 'below'}")
     scale = plt.cm.ScalarMappable(plt.Normalize(0, top), "turbo")
     figure.colorbar(scale, ax=figure.axes, orientation="horizontal", fraction=0.03, pad=0.02, label="pull or shear across layers, MPa (estimate)")
