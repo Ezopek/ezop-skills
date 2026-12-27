@@ -1,0 +1,251 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["numpy", "scipy", "trimesh", "shapely", "pyamg", "matplotlib", "networkx", "rtree", "lxml", "manifold3d"]
+# ///
+"""print_strength.py on geometry generated here. Needs packages the standard-library suite lacks, so it skips there.
+
+Run for real: uv run tests/test_print_strength.py
+"""
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "cad-modeling-and-reverse-engineering" / "scripts"))
+try:
+    import print_strength as ps  # first: it caps the BLAS threads before numpy loads
+    import numpy as np
+    import trimesh
+    import manifold3d, matplotlib, networkx, rtree  # noqa: F401,E401
+except ImportError as exc:
+    raise unittest.SkipTest(f"print_strength not tested ({exc}); run: uv run tests/test_print_strength.py")
+
+FLAT, ALONG_X, ALONG_Y = np.eye(3)[2], np.eye(3)[0], np.eye(3)[1]
+
+
+def quiet(*_):
+    pass
+
+
+def box(low, high):
+    mesh = trimesh.creation.box(np.subtract(high, low))
+    mesh.apply_translation(np.add(low, high) / 2)
+    return mesh
+
+
+def cantilever():
+    return box([0, 0, 0], [40, 6, 4])
+
+
+def plate():
+    return box([0, -10, 0], [40, 10, 3])
+
+
+def l_bracket():
+    return trimesh.boolean.union([box([0, 0, 0], [30, 20, 4]), box([0, 0, 0], [4, 20, 30])], engine="manifold")
+
+
+def flanged_hub():
+    """Tube r 8..10, flange out to r 20, 2 mm thick, sharp inside corner between them."""
+    return trimesh.creation.revolve(np.array([[8, 0], [20, 0], [20, 2], [10, 2], [10, 10], [8, 10], [8, 0]], float), sections=96)
+
+
+def spec(fixed, loads, around=False, material=None, wall=2.0):
+    case = {"name": "load", "loads": loads}
+    if around:
+        case["around"] = {"axis": [0, 0, 1]}
+    return {"wall_mm": wall, "material": ps.read_material(material or {}), "fixed": fixed, "cases": [case]}
+
+
+def load(region, direction, force=20.0, kind="fixed"):
+    return {"region": region, "force_N": force, "direction": direction, "set": kind}
+
+
+def bore(radius=8.0):
+    return [{"cylinder": {"axis": [0, 0, 1], "r": [0, radius], "along": [3, 10]}}]
+
+
+RIM = {"box": [[17, -4, 0], [21, 4, 0]]}
+
+
+def solve(mesh, case, h):
+    solution = ps.Solution(mesh, case, h, quiet)
+    return solution, ps.Scorer(solution)
+
+
+class Beam(unittest.TestCase):
+    def test_1_cantilever_matches_beam_theory(self):
+        case = spec([{"box": [[0, 0, 0], [0, 6, 4]]}], [load({"box": [[40, 0, 0], [40, 6, 4]]}, [0, 0, -1], 10.0)])
+        for h in (1.0, 0.5):
+            solution = ps.Solution(cantilever(), case, h, quiet)
+            nodes, u = solution.model.nodes, solution.arrays["u_0_0_0_0"] * 10
+            deflection = -u[nodes[:, 0] > 40 - 1e-6, 2].mean()
+            _, _, scored, corners = next(solution.states())
+            centres = solution.centres[scored]
+            top = (np.abs(centres[:, 0] - 20) <= h / 2 + 1e-9) & (centres[:, 2] > 4 - h)
+            stress = corners[top][:, [4, 5, 6, 7], 0].mean()  # the four corners on the top face
+            theory_deflection = 10 * 40**3 / (3 * 3000 * 6 * 4**3 / 12)
+            theory_stress = 6 * 10 * 20 / (6 * 4**2)
+            print(f"\n  h={h}: deflection {deflection:.4f} mm (theory {theory_deflection:.4f}), stress {stress:.3f} MPa (theory {theory_stress})")
+            self.assertAlmostEqual(deflection / theory_deflection, 1, delta=0.05)
+            self.assertAlmostEqual(stress / theory_stress, 1, delta=0.05)
+
+
+class Hub(unittest.TestCase):
+    def test_2_score_is_steady_between_h_and_half_h_while_the_raw_peak_is_not(self):
+        case = spec(bore(), [load(RIM, [0, 0, -1])])
+        results = {}
+        for h in (1.0, 0.5):
+            solution, score = solve(flanged_hub(), case, h)
+            scored = solution.blocks[0][3]
+            raw = ps.tensor(solution.arrays["s_0_0_0_0"][scored] * 20)
+            poses = {"flat": FLAT, "x": ALONG_X, "y": ALONG_Y, "45": np.array([0.7071, 0, 0.7071])}
+            raw_peak = float(np.hypot(*ps.demand(raw, np.array([FLAT], np.float32).T)).max())
+            results[h] = ({name: score(n) for name, n in poses.items()}, raw_peak)
+        (coarse, raw_coarse), (fine, raw_fine) = results[1.0], results[0.5]
+        for name in coarse:
+            print(f"\n  D({name}): {coarse[name]:.2f} -> {fine[name]:.2f} ({fine[name] / coarse[name] - 1:+.1%})", end="")
+        print(f"\n  raw peak (flat): {raw_coarse:.2f} -> {raw_fine:.2f} ({raw_fine / raw_coarse - 1:+.1%})")
+        for name in coarse:
+            self.assertLess(abs(fine[name] / coarse[name] - 1), 0.15, name)
+        self.assertGreater(abs(raw_fine / raw_coarse - 1), 0.30)
+
+    def test_3_around_load_ranks_standing_poses_equal_and_below_flat(self):
+        standing = [np.array([np.cos(a), np.sin(a), 0]) for a in np.radians([0, 15, 45, 90, 200])]
+        values = {}
+        for radius in (8.0, 8.5):  # the second clamp holds one voxel ring more
+            solution, score = solve(flanged_hub(), spec(bore(radius), [load(RIM, [0, 0, -1])], around=True), 0.5)
+            self.assertEqual(len(solution.blocks), 1, "the hub is 12-fold symmetric: one load position")
+            values[radius] = [score(n) for n in [FLAT, *standing]]
+        flat, *sides = values[8.0]
+        print(f"\n  flat {flat:.2f}, standing {[round(v, 2) for v in sides]}, wider clamp {values[8.5][0]:.2f}, {values[8.5][1]:.2f}")
+        self.assertLess(max(sides) / min(sides), ps.EQUAL)
+        self.assertGreater(min(sides), flat * ps.EQUAL)
+        for before, after in zip(values[8.0], values[8.5]):
+            self.assertAlmostEqual(after / before, 1, delta=0.02)
+
+    def test_around_on_a_4_fold_part_equals_every_load_position_solved_one_by_one(self):
+        mesh = trimesh.boolean.union([box([-20, -20, 0], [20, 20, 2]), flanged_hub()], engine="manifold")
+        clamp = bore()
+
+        def disc(angle):
+            return {"cylinder": {"axis": [0, 0, 1], "center": [16 * np.cos(angle), 16 * np.sin(angle), 0], "r": [0, 3], "along": [0, 0]}}
+
+        def direction(angle):  # sideways and down, so that a turn in the wrong sense shows
+            return [-np.sin(angle), np.cos(angle), -1]
+
+        short, short_score = solve(mesh, spec(clamp, [load(disc(0), direction(0))], around=True), 1.0)
+        self.assertEqual(len(short.blocks), 3)
+        explicit = spec(clamp, [])
+        explicit["cases"] = [{"name": str(i), "loads": [load(disc(a), direction(a))]} for i, a in enumerate(np.radians(np.arange(12) * 30))]
+        _, long_score = solve(mesh, explicit, 1.0)
+        for n in ([0, 0, 1], [1, 0, 0], [0.5, 0.3, 0.81], [-0.4, 0.8, 0.45]):
+            n = np.array(n, float) / np.linalg.norm(n)
+            self.assertAlmostEqual(short_score(n) / long_score(n), 1, delta=0.03, msg=str(n))
+
+
+def run(command, mesh, case, folder, *extra):
+    part, load_case = folder / "part.stl", folder / "load.json"
+    mesh.export(part)
+    load_case.write_text(json.dumps(case))
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = ps.main([command, str(part), str(load_case), "-o", str(folder / "out"), *extra])
+    return code, out.getvalue() + err.getvalue()
+
+
+PLATE_CASE = {
+    "use": "a shelf bracket",
+    "wall_mm": 3,
+    "fixed": [{"box": [[0, -10, 0], [6, 10, 3]]}],
+    "cases": [{"name": "push down at the tip", "loads": [{"region": {"box": [[40, -10, 0], [40, 10, 3]]}, "force_N": 10, "direction": [0, 0, -1]}]}],
+}
+L_CASE = {
+    "wall_mm": 4,
+    "material": {"type": "PETG"},
+    "fixed": [{"box": [[10, 0, 0], [30, 20, 0]]}],
+    "cases": [{"name": "push the upright", "loads": [{"region": {"box": [[0, 0, 30], [4, 20, 30]]}, "force_N": 20, "direction": [-1, 0, 0]}]}],
+}
+
+
+class Poses(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+
+    def test_4_a_plate_already_in_its_best_pose_is_kept(self):
+        code, output = run("analyse", plate(), PLATE_CASE, self.folder)
+        self.assertEqual(code, 0, output)
+        report = (self.folder / "out" / "report.md").read_text()
+        self.assertIn("Keep the pose you have", report)
+        self.assertIn("No breaking load is given", report)
+        self.assertNotIn("Holds about", report)
+        for name in ("part-keep-as-is.stl", "weak-spots.png", "result.npz"):
+            self.assertTrue((self.folder / "out" / name).is_file(), name)
+
+    def test_4_own_x_and_z_add_the_load_estimate(self):
+        code, output = run("analyse", plate(), {**PLATE_CASE, "material": {"X_MPa": 55, "Z_MPa": 30}}, self.folder)
+        self.assertEqual(code, 0, output)
+        self.assertIn("Holds about (N, estimate)", (self.folder / "out" / "report.md").read_text())
+
+    def test_4_and_6_l_bracket_lies_on_its_side_and_the_stl_is_turned_that_way(self):
+        part = self.folder / "part.stl"
+        l_bracket().export(part)
+        (self.folder / "load.json").write_text(json.dumps(L_CASE))
+        result = ps.analyse(part, self.folder / "load.json", self.folder / "out", log=quiet)
+        label, best = result["offered"][0]
+        upright = next(p["D"] for p in result["pool"] if p["kind"] == "file")
+        print(f"\n  upright {upright:.2f}, best {best['D']:.2f}, up {np.round(best['n'], 2)}")
+        self.assertFalse(result["keep"])
+        self.assertGreater(upright / best["D"], 1.25)
+        self.assertGreater(abs(best["n"][1]), 0.99, "lying on a side face")
+        self.assertIn("layer pull", " ".join(ps.KINDS[s["kind"]] for s in result["spots"]["file pose, for comparison"]))
+
+        for name, direction in ((label, best["n"]), ("x", ALONG_X)):
+            path = self.folder / f"turned-{name}.stl"
+            ps.export_stl(l_bracket(), ps.Supports(l_bracket(), 270).rotation(direction), path)
+            turned, source = trimesh.load_mesh(path), l_bracket()
+            self.assertTrue(turned.is_watertight)
+            self.assertAlmostEqual(turned.volume, source.volume, delta=0.01)
+            self.assertAlmostEqual(turned.bounds[0][2], 0, places=4)
+            # every vertex sits as high as it lay along the build direction: an inverted matrix fails this
+            heights = source.vertices @ direction
+            np.testing.assert_allclose(np.sort(turned.vertices[:, 2]), np.sort(heights - heights.min()), atol=1e-4)
+        self.assertTrue((self.folder / "out" / f"part-{label.replace(' ', '-')}.stl").is_file())
+
+    def test_5_an_oversized_request_is_refused_before_allocation(self):
+        with mock.patch.object(ps.fem, "voxelise", side_effect=AssertionError("allocated")):
+            code, output = run("analyse", box([0, 0, 0], [200, 200, 50]), PLATE_CASE, self.folder, "--h", "0.5")
+        self.assertEqual(code, 2, output)
+        self.assertIn("16,000,000 grid cells", output)
+        self.assertIn("16,000,000 elements", output)
+
+    def test_budget_coarsens_and_says_so(self):
+        self.assertEqual(ps.choose_h(box([0, 0, 0], [20, 20, 20]), 1.5), (0.5, ""))  # 64,000 elements: wall / 3
+        self.assertEqual(ps.choose_h(box([0, 0, 0], [40, 40, 20]), 1.5), (0.75, ""))  # wall / 3 would be 256,000
+        h, warning = ps.choose_h(box([0, 0, 0], [100, 100, 10]), 0.9)  # only one voxel per wall fits
+        self.assertEqual((h, warning), (0.9, "walls under-resolved, ranking only"))
+
+    def test_mark_draws_the_load_case(self):
+        code, output = run("mark", plate(), PLATE_CASE, self.folder)
+        self.assertEqual(code, 0, output)
+        self.assertTrue((self.folder / "out" / "mark.png").is_file())
+
+    def test_refusals_name_the_reason(self):
+        open_box = box([0, 0, 0], [10, 10, 10])
+        open_box.faces = open_box.faces[:-1]
+        code, output = run("analyse", open_box, PLATE_CASE, self.folder)
+        self.assertIn("not a closed solid", output)
+        code, output = run("analyse", plate(), {**PLATE_CASE, "material": {"type": "TPU"}}, self.folder)
+        self.assertEqual(code, 2)
+        self.assertIn("no default for filament type", output)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
