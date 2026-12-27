@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["numpy", "scipy", "trimesh", "shapely", "pyamg", "matplotlib", "networkx", "rtree", "lxml"]
+# dependencies = ["numpy", "scipy", "trimesh", "shapely", "pyamg", "matplotlib", "networkx", "rtree", "lxml", "manifold3d"]
 # ///
 """Which print pose of a part is stronger under one load case, where the layers would part, and an STL turned to it.
 
     uv run print_strength.py mark PART LOAD.json      picture of the fixed and loaded zones, to confirm the load case
     uv run print_strength.py analyse PART LOAD.json   report.md, weak-spots.png, result.npz, one STL per offered pose
+    uv run print_strength.py compare PART LOAD.json COPY...   compare.md, compare.png: changed copies against the part
 
 Linear and isotropic, with walls, top and bottom layers and infill: it compares poses and finds weak spots; it does not
 guarantee a breaking load.
@@ -44,7 +45,15 @@ OVERHANG = np.sin(np.radians(50))
 # Strength between layers / within layers, per filament type: published hobby tests, sources in the reference.
 Z_OVER_X = {"PLA": 0.5, "PLA+": 0.55, "PETG": 0.5, "ABS": 0.4, "ABS-chamber": 0.7, "PC": 0.5, "ASA": 0.3}
 # How the part is printed; the load case's "print" overrides, "solid": true switches the structure off.
-PRINT = {"walls": 3, "line_mm": 0.42, "top_layers": 4, "bottom_layers": 4, "layer_mm": 0.2, "infill": 0.15, "infill_exponent": 1.5}
+PRINT = {
+    "walls": 3, "line_mm": 0.42, "top_layers": 4, "bottom_layers": 4, "layer_mm": 0.2,
+    "infill": 0.20, "infill_interior": 0.08, "infill_exponent": 1.5,  # infill at the surface and at the deepest point
+}
+# Typical data-sheet densities, g/cm3, for the plastic estimate of compare.
+DENSITY = {"PLA": 1.24, "PLA+": 1.24, "PETG": 1.27, "ABS": 1.04, "ABS-chamber": 1.04, "PC": 1.2, "ASA": 1.07}
+# compare: material added or removed in a keep / keep_out region up to KEEP_MM3 is export noise; a region of no
+# thickness (a face) is padded by KEEP_PAD; a copy must keep LOST of the voxel nodes of every clamp and load region.
+KEEP_MM3, KEEP_PAD, LOST = 0.5, 0.1, 0.9
 RESOLVE_ANGLES, RESOLVE_WITHIN = 3, 0.9  # load positions solved again with structure: the worst few of the solid screen
 UP = np.array([0.0, 0.0, 1.0])
 KINDS = {
@@ -105,7 +114,9 @@ def read_print(spec):
     if set(given) - set(PRINT):
         raise Refused(f'unknown "print" key {sorted(set(given) - set(PRINT))}: use {", ".join(PRINT)}')
     values = {**PRINT, **given}
-    if min(values.values()) < 0 or values["infill"] > 1 or not values["line_mm"] * values["layer_mm"] > 0:
+    if "infill" in given and "infill_interior" not in given:
+        values["infill_interior"] = values["infill"]  # a lone "infill" means that density everywhere
+    if min(values.values()) < 0 or max(values["infill"], values["infill_interior"]) > 1 or not values["line_mm"] * values["layer_mm"] > 0:
         raise Refused('"print" values must be positive and infill at most 1')
     return values
 
@@ -115,7 +126,7 @@ def read_case(path):
     try:
         spec["material"] = read_material(spec.get("material", {}))
         spec["print"] = read_print(spec)
-        regions = list(spec["fixed"])
+        regions = [*spec["fixed"], *spec.get("keep", []), *spec.get("keep_out", [])]
         for case in spec["cases"]:
             case["name"]
             for load in case["loads"]:
@@ -207,6 +218,21 @@ def combos(load):
     return load["force_N"] * np.array(signs)[:, None]
 
 
+def lattice(nodes, origin, h):
+    """One integer per node of the voxel lattice through `origin`."""
+    i = np.round((nodes - origin) / h).astype(np.int64) + 100_000
+    return (i[:, 0] * 1_000_000 + i[:, 1]) * 1_000_000 + i[:, 2]
+
+
+def print_field(grid, h, structure):
+    """Per voxel: the share inside walls and skins, and the infill density of the rest."""
+    share = fem.wall_share(
+        grid, h, structure["walls"] * structure["line_mm"],
+        structure["top_layers"] * structure["layer_mm"], structure["bottom_layers"] * structure["layer_mm"],
+    )
+    return share, fem.infill_density(grid, h, structure["infill"], structure["infill_interior"])
+
+
 def load_states(spec, cases):
     """Load states superposed for load positions of these case indices; times the elements, MAX_STATE_ELEMENTS limits it."""
     return sum(int(np.prod([len(combos(load)) for load in spec["cases"][c]["loads"]])) for c in cases)
@@ -235,9 +261,13 @@ class Solution:
     As the screen: solid plastic in the source frame. As the check of one pose: voxels in that pose's print frame
     (`pose`, source to print), walls, skins and infill from `structure`, and only the given load positions
     (`chosen`: (case index, rotation of the load) pairs). Loads, regions and `centres` stay in source coordinates.
+
+    To compare a changed copy: `origin` is the source's grid corner and `base` the source's voxel nodes, both in the
+    frame solved in. The copy is then held and loaded only at nodes the source has, and the zones left out around
+    them are the source's, so added material neither joins a clamp nor moves what is scored.
     """
 
-    def __init__(self, mesh, spec, h, log=print, pose=None, structure=None, chosen=None):
+    def __init__(self, mesh, spec, h, log=print, pose=None, structure=None, chosen=None, origin=None, base=None):
         self.spec, self.h, self.mesh = spec, h, mesh
         pose = np.eye(4) if pose is None else pose
         source = np.linalg.inv(pose)
@@ -265,16 +295,18 @@ class Solution:
 
         turned = mesh.copy()
         turned.apply_transform(pose)
-        grid, lo = fem.voxelise(turned, h)
+        grid, lo = fem.voxelise(turned, h, origin)
         softness = None
         if structure:
-            share = fem.wall_share(
-                grid, h, structure["walls"] * structure["line_mm"],
-                structure["top_layers"] * structure["layer_mm"], structure["bottom_layers"] * structure["layer_mm"],
-            )
-            softness = np.maximum(share + (1 - share) * structure["infill"] ** structure["infill_exponent"], 1e-3)
+            share, infill = print_field(grid, h, structure)
+            softness = np.maximum(share + (1 - share) * infill ** structure["infill_exponent"], 1e-3)
         held = fixed_test(spec, tolerance)
-        self.model = model = fem.Model(grid, lo, h, lambda p: held(trimesh.transform_points(p, source)), softness)
+        known = None if base is None else lattice(base, origin, h)
+
+        def on_source(p):
+            return np.ones(len(p), bool) if known is None else np.isin(lattice(p, origin, h), known)
+
+        self.model = model = fem.Model(grid, lo, h, lambda p: held(trimesh.transform_points(p, source)) & on_source(p), softness)
         self.grid, self.lo = grid, lo
         if model.dropped > 0.001 * len(model.el):
             log(f"warning: kept the largest solid body, left out {model.dropped} voxels")
@@ -282,21 +314,26 @@ class Solution:
         self.centres = trimesh.transform_points(centres, source)
         solid = share[tuple(model.el.T)] >= 0.5 if structure else np.ones(len(model.el), bool)
         self.core_share = 1 - (share[tuple(model.el.T)].mean() if structure else 1)
+        self.printed = (share + (1 - share) * infill)[tuple(model.el.T)].mean() if structure else 1.0  # plastic per volume
         log(f"h {h:.3g} mm, {len(model.el):,} elements, {int(model.fixed.sum()):,} held nodes")
         window = fem.Window(model.el, h, WINDOW_MM, solid)
-        near_fixed = cKDTree(model.nodes[model.fixed]).query(centres)[0] <= WINDOW_MM
+        reference = model.nodes if base is None else base  # where the zones that are not scored lie
+        reference_source = trimesh.transform_points(reference, source)
+        reference_held = held(reference_source)
+        near_fixed = cKDTree(reference[reference_held]).query(centres)[0] <= WINDOW_MM
         nodes_source = trimesh.transform_points(model.nodes, source)
+        usable = on_source(model.nodes) & ~model.fixed
         self.blocks, self.arrays = [], {}  # arrays: unit displacements and stresses for result.npz
         self.positions = []  # per block: (case index, load position)
         for p, (c, position, turns) in enumerate(plan):
             case = spec["cases"][c]
-            unit, loaded = [], np.zeros(len(model.nodes), bool)
+            unit, loaded = [], np.zeros(len(reference), bool)
             for i, load in enumerate(case["loads"]):
                 home = trimesh.transform_points(nodes_source, np.linalg.inv(position))
-                nodes = inside(load["region"], home, tolerance) & ~model.fixed
+                nodes = inside(load["region"], home, tolerance) & usable
                 if nodes.sum() <= 3:
                     raise Refused(f"{case['name']}: a load region selects {int(nodes.sum())} free voxel nodes; enlarge it")
-                loaded |= nodes
+                loaded |= inside(load["region"], trimesh.transform_points(reference_source, np.linalg.inv(position)), tolerance) & ~reference_held
                 base = np.eye(3) if load["set"] == "any" else [np.array(load["direction"], float) / np.linalg.norm(load["direction"])]
                 fits = []
                 for j, direction in enumerate(base):
@@ -308,7 +345,7 @@ class Solution:
                     fits.append(window.fit(stress).astype(np.float32))
                     log(f"  solved {case['name']}: position {p}, load {i}, direction {j}")
                 unit.append(np.array(fits))
-            scored = solid & ~near_fixed & (cKDTree(model.nodes[loaded]).query(centres)[0] > WINDOW_MM)
+            scored = solid & ~near_fixed & (cKDTree(reference[loaded]).query(centres)[0] > WINDOW_MM)
             if not scored.any():
                 raise Refused(f"{case['name']}: nothing is left to score outside the fixed and loaded zones")
             self.blocks.append((case, [t[:3, :3] for t in turns], unit, scored))
@@ -553,28 +590,31 @@ def worst_positions(solution, n):
     return chosen
 
 
-def structure_h(mesh, spec, poses, chosen, h):
-    """(voxel size, warning) for the check of these poses, sized on the part as turned into each, before allocating.
+def over_budget(parts, states, size):
+    """The limits a voxel size would exceed for any of these (mesh, pose) parts, as text; empty when all fit."""
+    cells, elements = np.max([fem.estimate(mesh, size, pose) for mesh, pose in parts], axis=0)
+    budget = ((cells, MAX_CELLS, "grid cells"), (elements, MAX_ELEMENTS, "elements"), (states * elements, MAX_STATE_ELEMENTS, "load states x elements"))
+    return "; ".join(f"{value:,} {name}, limit {limit:,}" for value, limit, name in budget if value > limit)
 
-    `chosen` holds the load positions solved again for each pose. Fine enough for the thinnest skin if the budget
+
+def structure_h(parts, spec, chosen, h):
+    """(voxel size, warning) for the check of these (mesh, pose) parts, sized on each as turned, before allocating.
+
+    `chosen` holds the load positions solved again for each part. Fine enough for the thinnest skin if the budget
     allows, else h, else (None, why): then nothing is checked.
     """
     structure = spec["print"]
     skins = [structure["walls"] * structure["line_mm"], structure["top_layers"] * structure["layer_mm"], structure["bottom_layers"] * structure["layer_mm"]]
     wanted = min([h] + [skin / 2 for skin in skins if skin > 0])
     states = max(load_states(spec, [c for c, _ in positions]) for positions in chosen)
-
-    def over(size):
-        """The limits this voxel size would exceed, as text; empty when it fits."""
-        cells, elements = np.max([fem.estimate(mesh, size, p["rotation"]) for p in poses], axis=0)
-        budget = ((cells, MAX_CELLS, "grid cells"), (elements, MAX_ELEMENTS, "elements"), (states * elements, MAX_STATE_ELEMENTS, "load states x elements"))
-        return "; ".join(f"{value:,} {name}, limit {limit:,}" for value, limit, name in budget if value > limit)
-
-    if not over(wanted):
+    if not over_budget(parts, states, wanted):
         return wanted, ""
-    if wanted < h and not over(h):
-        return h, f"skins not resolved: that needs voxels of {wanted:.2g} mm ({over(wanted)}), so the figures with structure use {h:.3g} mm and are only approximate"
-    return None, f"walls and infill were not checked: a turned pose at {h:.2g} mm voxels needs {over(h)}; all figures are for solid plastic"
+    if wanted < h and not over_budget(parts, states, h):
+        return h, (
+            f"skins not resolved: that needs voxels of {wanted:.2g} mm ({over_budget(parts, states, wanted)}), "
+            f"so the figures with structure use {h:.3g} mm and are only approximate"
+        )
+    return None, f"walls and infill were not checked: at {h:.2g} mm voxels a turned part needs {over_budget(parts, states, h)}; all figures are for solid plastic"
 
 
 # ---------------------------------------------------------------- weak spots
@@ -613,11 +653,22 @@ def inside_corners(mesh, step):
     return np.vstack(points)
 
 
+def same_place(case, a, b):
+    """Whether two weak spots are one place; under a load at any angle around an axis every turned copy is."""
+    apart = max(2 * WINDOW_MM, 5)
+    if "around" not in case:
+        return np.linalg.norm(a - b) < apart
+    axis = np.array(case["around"]["axis"], float) / np.linalg.norm(case["around"]["axis"])
+    center = np.array(case["around"].get("center", [0, 0, 0]), float)
+    a, b = a - center, b - center
+    radial = np.linalg.norm(a - (a @ axis) * axis) - np.linalg.norm(b - (b @ axis) * axis)
+    return np.hypot(radial, (a - b) @ axis) < apart
+
+
 def weak_spots(solution, field, most=3):
     """Up to `most` separate places, worst first, down to 60 % of the worst demand."""
     corners = inside_corners(solution.mesh, solution.h)
     tree = cKDTree(corners) if len(corners) else None
-    apart = max(2 * WINDOW_MM, 5)
     spots = []
     order = np.argsort(-field["value"])
     for i in order:
@@ -625,17 +676,7 @@ def weak_spots(solution, field, most=3):
             break
         case = solution.blocks[field["block"][i]][0]
         where = solution.centres[i]
-
-        def same(point):
-            if "around" not in case:
-                return np.linalg.norm(where - point) < apart
-            axis = np.array(case["around"]["axis"], float) / np.linalg.norm(case["around"]["axis"])
-            center = np.array(case["around"].get("center", [0, 0, 0]), float)
-            a, b = where - center, point - center
-            radial = np.linalg.norm(a - (a @ axis) * axis) - np.linalg.norm(b - (b @ axis) * axis)
-            return np.hypot(radial, (a - b) @ axis) < apart  # every turned copy of a spot is the same spot
-
-        if any(same(s["at"]) for s in spots):
+        if any(same_place(case, where, s["at"]) for s in spots):
             continue
         pull, shear, within = field["pull"][i], field["shear"][i], field["within"][i]
         layers = np.hypot(pull, shear) / solution.spec["material"]["k"]
@@ -645,7 +686,7 @@ def weak_spots(solution, field, most=3):
             kind, stress = "shear", np.hypot(pull, shear)
         else:
             kind, stress = "corner" if tree and tree.query(where)[0] <= WINDOW_MM else "wall", np.hypot(pull, shear)
-        spots.append(dict(at=where, demand=field["value"][i], stress=stress, kind=kind, case=case["name"]))
+        spots.append(dict(at=where, demand=field["value"][i], stress=stress, within=within, kind=kind, case=case["name"]))
     return spots
 
 
@@ -667,7 +708,7 @@ def fine_triangles(mesh):
     return vertices[faces]
 
 
-def draw(ax, triangles, colours, elev, azim):
+def draw(ax, triangles, colours, elev, azim, bounds=None):
     from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
     normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
@@ -678,7 +719,7 @@ def draw(ax, triangles, colours, elev, azim):
     ax.set_proj_type("ortho")
     shaded = (colours * light[:, None])[front]  # edges in the same colour close the seams between triangles
     ax.add_collection3d(Poly3DCollection(triangles[front], facecolors=shaded, edgecolors=shaded, linewidths=0.3, rasterized=True))
-    low, high = triangles.min((0, 1)), triangles.max((0, 1))
+    low, high = bounds if bounds is not None else (triangles.min((0, 1)), triangles.max((0, 1)))
     middle, half = (low + high) / 2, (high - low).max() / 2
     for set_limit, m in zip((ax.set_xlim, ax.set_ylim, ax.set_zlim), middle):
         set_limit(m - half * 0.75, m + half * 0.75)
@@ -716,22 +757,41 @@ def mark_picture(mesh, spec, h, path):
     plt.close(figure)
 
 
-def spot_picture(mesh, columns, path):
-    """columns: (title, pose, voxel centres, voxel demand, spots); one shared colour scale of pull and shear across layers."""
+def spot_picture(columns, path, key="layer", changes=None, label="pull or shear across layers, MPa (estimate)"):
+    """columns: (title, mesh, pose, voxel centres, voxel demand, spots), coloured by demand[key] on one scale.
+
+    Seen from above and below; or with `changes`, one (added, removed) mesh pair or None per column, from above with a
+    second row that shows added material green and removed material red.
+    """
     plt = pyplot()
-    triangles = fine_triangles(mesh)
-    top = max(max(field["layer"].max() for _, _, _, field, _ in columns), 1e-9)
+    top = max(max(column[4][key].max() for column in columns), 1e-9)
+    every = np.vstack([trimesh.transform_points(column[1].vertices, column[2]["rotation"]) for column in columns])
+    bounds = every.min(0), every.max(0)
+    rows = [(28, False), (28, True)] if changes else [(28, False), (-28, False)]
     figure = plt.figure(figsize=(6 * len(columns), 11))
-    for c, (title, pose, centres, field, spots) in enumerate(columns):
+    for c, (title, mesh, pose, centres, field, spots) in enumerate(columns):
+
+        def turned(part):
+            triangles = fine_triangles(part)
+            return triangles, trimesh.transform_points(triangles.reshape(-1, 3), pose["rotation"]).reshape(-1, 3, 3)
+
+        triangles, moved = turned(mesh)
         nearest = cKDTree(centres).query(triangles.mean(1))[1]
-        moved = trimesh.transform_points(triangles.reshape(-1, 3), pose["rotation"]).reshape(-1, 3, 3)
-        colours = plt.cm.turbo(np.clip(field["layer"][nearest] / top, 0, 1))[:, :3]
+        colours = plt.cm.turbo(np.clip(field[key][nearest] / top, 0, 1))[:, :3]
         colours[field["value"][nearest] == 0] = 0.75  # not scored
         points = moved.reshape(-1, 3)
         size, middle = np.ptp(points, axis=0).max(), (points.min(0) + points.max(0)) / 2
-        for row, elev in enumerate((28, -28)):
+        for row, (elev, change) in enumerate(rows):
             ax = figure.add_subplot(2, len(columns), row * len(columns) + c + 1, projection="3d", computed_zorder=False)
-            draw(ax, moved, colours, elev, -60)
+            if change:
+                draw(ax, moved, np.full((len(moved), 3), 0.78), elev, -60, bounds)
+                for part, colour in zip(changes[c] or (), ([0.1, 0.65, 0.2], [0.85, 0.1, 0.1])):
+                    if len(part.faces):
+                        extra = turned(part)[1]
+                        draw(ax, extra, np.tile(colour, (len(extra), 1)), elev, -60, bounds)
+                ax.set_title(f"{title}: added green, removed red")
+                continue
+            draw(ax, moved, colours, elev, -60, bounds)
             for number, spot in enumerate(spots, 1):
                 at = trimesh.transform_points([spot["at"]], pose["rotation"])[0]
                 out = (at - middle) * [1, 1, 0]
@@ -740,7 +800,7 @@ def spot_picture(mesh, columns, path):
                 ax.text(*tag, str(number), fontsize=14, fontweight="bold", zorder=10, bbox=dict(boxstyle="circle", fc="white", alpha=0.85))
             ax.set_title(f"{title}, seen from {'above' if elev > 0 else 'below'}")
     scale = plt.cm.ScalarMappable(plt.Normalize(0, top), "turbo")
-    figure.colorbar(scale, ax=figure.axes, orientation="horizontal", fraction=0.03, pad=0.02, label="pull or shear across layers, MPa (estimate)")
+    figure.colorbar(scale, ax=figure.axes, orientation="horizontal", fraction=0.03, pad=0.02, label=label)
     figure.savefig(path, dpi=80, bbox_inches="tight")
     plt.close(figure)
 
@@ -758,6 +818,35 @@ def export_stl(mesh, rotation, path):
     back = trimesh.load_mesh(path)
     if not back.is_watertight or abs(back.volume - mesh.volume) > 1e-4 * mesh.volume or abs(back.bounds[0][2]) > 1e-3:
         raise Refused(f"{path.name} did not re-read as the same solid")
+
+
+def print_text(structure):
+    """How the part was modelled, for a report."""
+    if not structure:
+        return "solid plastic"
+    infill = f"{structure['infill']:.0%} infill"
+    if structure["infill_interior"] != structure["infill"]:
+        infill = (
+            f"infill graded from {structure['infill']:.0%} at the surface to {structure['infill_interior']:.0%} at the deepest point "
+            "(linear in the distance to the surface, as OrcaSlicer's Adaptive density)"
+        )
+    return (
+        f"{structure['walls']} walls of {structure['line_mm']:g} mm, {structure['top_layers']} top and {structure['bottom_layers']} bottom "
+        f"layers of {structure['layer_mm']:g} mm, {infill}; stiffness of infill taken as density^{structure['infill_exponent']:g}, an assumption"
+    )
+
+
+def spot_lines(spots, strength):
+    lines = []
+    for number, s in enumerate(spots, 1):
+        at = ", ".join(f"{v:.1f}" for v in s["at"])
+        lines.append(
+            f"{number}. {KINDS[s['kind']]} at source [{at}] mm: {s['stress']:.1f} MPa"
+            + ("" if s["kind"] == "bulk" else f" with {s['within']:.1f} MPa of tension within the layers")
+            + f" under {s['case']!r}"
+            + (f", breaks first at about {strength / s['demand']:.1f} times this load" if strength else "")
+        )
+    return lines
 
 
 def report_text(name, spec, verdict, notes, rows, names, spots):
@@ -793,28 +882,16 @@ def report_text(name, spec, verdict, notes, rows, names, spots):
             "walls, skins and infill at the worst load positions of that screen. The choice, the STLs and the weak spots "
             "follow the figures with walls and infill."
         )
-    printed = (
-        f"{structure['walls']} walls of {structure['line_mm']:g} mm, {structure['top_layers']} top and {structure['bottom_layers']} bottom "
-        f"layers of {structure['layer_mm']:g} mm, {structure['infill']:.0%} infill (its stiffness taken as density^{structure['infill_exponent']:g}, an assumption)"
-        if structure
-        else "solid plastic"
-    )
     lines += [
         f"Poses within {EQUAL} of each other count as equally strong. Support figures compare poses; they are not the slicer's number.",
         "",
         f"- Use: {spec.get('use', 'not stated')}",
-        f"- Modelled as: {printed}",
+        f"- Modelled as: {print_text(structure)}",
         f"- Material: {material['name']}, strength between layers / within layers = {material['k']:.2f}",
         *notes,
     ]
     for label, p in rows:
-        lines += ["", f"## Weak spots, {label}", ""]
-        for number, s in enumerate(spots[label], 1):
-            at = ", ".join(f"{v:.1f}" for v in s["at"])
-            lines.append(
-                f"{number}. {KINDS[s['kind']]} at source [{at}] mm: {s['stress']:.1f} MPa under {s['case']!r}"
-                + (f", breaks first at about {strength / s['demand']:.1f} times this load" if strength else "")
-            )
+        lines += ["", f"## Weak spots, {label}", "", *spot_lines(spots[label], strength)]
     lines += ["", 'For each kind of spot see "Strengthening fixes" in references/print-orientation-and-strength.md.']
     lines += ["", "## STL rotations (source to print frame, before centring)", ""]
     lines += [f"- {names[label]}: {np.round(p['rotation'][:3, :3], 4).tolist()}" for label, p in rows if label in names]
@@ -853,7 +930,7 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
             if not any(p is rival for p in shortlist):
                 shortlist.append(rival)
         chosen = [worst_positions(solution, p["n"]) for p in shortlist]
-        fine, warning = structure_h(mesh, spec, shortlist, chosen, h)
+        fine, warning = structure_h([(mesh, p["rotation"]) for p in shortlist], spec, chosen, h)
         warnings += [warning] if warning else []
         if fine is None:
             spec, rival = {**spec, "print": None}, None
@@ -868,6 +945,15 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
     if keep:
         others = "pose resting on a face" if "stronger if tilted" in dict(offered) else "other pose"
         verdict = f"Keep the pose you have: no {others} is meaningfully stronger without costing more support."
+        # the two equal bands can stack: name a resting pose that is stronger than the file's by more than one
+        seen = [p for p, _ in checked.values()] if checked else pool
+        stronger = [p for p in seen if p["kind"] != "tilted" and p["D"] * EQUAL < own["D"]]
+        if stronger:
+            p = min(stronger, key=lambda p: (p["D"], p["support"]))
+            verdict += (
+                f" Stronger, if the support is worth it: {describe(p)}, about {own['D'] / p['D']:.1f} times, with about "
+                f"{p['support']:.0f} cm3 of support (file pose: {own['support']:.0f})."
+            )
     elif own is None:
         verdict = f"Print it {describe(best)}; the file's own pose does not fit the bed."
     else:
@@ -902,7 +988,7 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
     directions = {label: UP if checked else p["n"] for label, p in rows}
     fields = {label: voxel_demand(solved[label], directions[label]) for label, _ in rows}
     spots = {label: weak_spots(solved[label], fields[label]) for label, _ in rows}
-    spot_picture(mesh, [(label, p, solved[label].centres, fields[label], spots[label]) for label, p in rows], out / "weak-spots.png")
+    spot_picture([(label, mesh, p, solved[label].centres, fields[label], spots[label]) for label, p in rows], out / "weak-spots.png")
 
     notes = [f"- Voxels {h:.3g} mm, {len(solution.model.el):,} elements, window {WINDOW_MM:g} mm, {time.time() - start:.0f} s"]
     if checked:
@@ -936,22 +1022,284 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
     return dict(verdict=verdict, keep=keep, offered=offered, pool=pool, rows=rows, spots=spots, warnings=warnings)
 
 
+# ---------------------------------------------------------------- compare
+
+
+def pose_of(path, source):
+    """The rotation of a turned copy of the source, as analyse exports it: the same triangles in the same order."""
+    turned = read_mesh(path)
+    if len(turned.faces) == len(source.faces):
+        a, b = (mesh.triangles.reshape(-1, 3) - mesh.triangles.reshape(-1, 3).mean(0) for mesh in (source, turned))
+        u, _, vt = np.linalg.svd(a.T @ b)
+        rotation = np.eye(4)
+        rotation[:3, :3] = (vt.T * [1, 1, np.sign(np.linalg.det(vt.T @ u.T))]) @ u.T
+        if np.abs(a @ rotation[:3, :3].T - b).max() < 0.01:
+            return rotation
+    raise Refused(f"{Path(path).name} is not a turned copy of the part: give an STL that analyse exported for it")
+
+
+def grid_nodes(mesh, h, origin):
+    """Voxel node positions of a mesh on the lattice through `origin`."""
+    grid, lo = fem.voxelise(mesh, h, origin)
+    nodes = np.zeros(np.array(grid.shape) + 1, bool)
+    for x, y, z in fem.CORNERS:
+        nodes[x : x + grid.shape[0], y : y + grid.shape[1], z : z + grid.shape[2]] |= grid
+    return np.argwhere(nodes) * h + lo
+
+
+def check_copy(name, mesh, source, spec, h):
+    """Refuse a changed copy that is not one body or has lost part of a clamp or load region."""
+    bodies = sum(part.volume > 0 for part in mesh.split(only_watertight=False))  # a cavity is not a second body
+    if bodies != 1:
+        raise Refused(f"{name} is {bodies} separate bodies, not one part")
+    origin = source.bounds[0]
+    had, has = grid_nodes(source, h, origin), lattice(grid_nodes(mesh, h, origin), origin, h)
+    regions = [(f"fixed region {i}", region, [np.eye(4)]) for i, region in enumerate(spec["fixed"], 1)]
+    for case in spec["cases"]:
+        turns = [turn(i * 360 / TURNS, case["around"]) for i in range(TURNS)] if "around" in case else [np.eye(4)]
+        regions += [(f"load {i} of {case['name']!r}", load["region"], turns) for i, load in enumerate(case["loads"], 1)]
+    for what, region, turns in regions:
+        picked = np.zeros(len(had), bool)
+        for position in turns:
+            picked |= inside(region, trimesh.transform_points(had, np.linalg.inv(position)), 0.6 * h)
+        if picked.any():
+            left = np.isin(lattice(had[picked], origin, h), has).mean()
+            if left < LOST:
+                raise Refused(f"{name} has only {left:.0%} of the voxel nodes of {what} left: it no longer has that clamp or load surface")
+
+
+def region_solid(region, reach):
+    """The region as a closed mesh; only a dimension of no thickness (a face, a ring) is padded."""
+    solids = []
+    if "box" in region:
+        low, high = np.array(region["box"], float)
+        pad = KEEP_PAD * (high - low < 1e-9)
+        solids.append(trimesh.creation.box(bounds=[low - pad, high + pad]))
+    if "cylinder" in region:
+        c = region["cylinder"]
+        axis = np.array(c["axis"], float) / np.linalg.norm(c["axis"])
+
+        def span(key, default):
+            low, high = c.get(key, default)
+            pad = KEEP_PAD if high - low < 1e-9 else 0
+            return low - pad, high + pad
+
+        (inner, outer), (start, end) = span("r", (0, reach)), span("along", (-reach, reach))
+        place = trimesh.geometry.align_vectors(UP, axis)
+        place[:3, 3] = np.array(c.get("center", [0, 0, 0]), float) + axis * (start + end) / 2
+        if inner > 0:
+            solids.append(trimesh.creation.annulus(inner, outer, end - start, sections=128, transform=place))
+        else:
+            solids.append(trimesh.creation.cylinder(outer, end - start, sections=128, transform=place))
+    return solids[0] if len(solids) == 1 else trimesh.boolean.intersection(solids, engine="manifold")
+
+
+def changes_of(source, mesh, spec):
+    """(added material, removed material, the keep and keep_out rules they break)."""
+    added = trimesh.boolean.difference([mesh, source], engine="manifold")
+    removed = trimesh.boolean.difference([source, mesh], engine="manifold")
+    reach = 4 * np.abs(np.vstack([source.bounds, mesh.bounds])).max() + 10
+    broken = []
+    for key, watched in (("keep_out", [("added", added)]), ("keep", [("added", added), ("removed", removed)])):
+        for number, region in enumerate(spec.get(key, []), 1):
+            solid = region_solid(region, reach)
+            for what, change in watched:
+                if not len(change.faces):
+                    continue
+                hit = trimesh.boolean.intersection([change, solid], engine="manifold", check_volume=False)
+                if len(hit.faces) and hit.volume > KEEP_MM3:
+                    at = ", ".join(f"{v:.1f}" for v in hit.bounds.mean(0))
+                    broken.append(f"{key} {number}: {hit.volume:.1f} mm3 {what} around [{at}]")
+    return added, removed, broken
+
+
+def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
+    """Solve the part and every changed copy under one load case, one pose and one voxel size."""
+    start = time.time()
+    spec = read_case(case)
+    paths = [Path(part), *(Path(copy) for copy in copies)]
+    names = [path.name for path in paths]
+    if len(set(names)) < len(names):
+        names = [str(path) for path in paths]
+    meshes = []
+    for name, path in zip(names, paths):
+        try:
+            meshes.append(read_mesh(path))
+        except Refused as exc:
+            raise Refused(f"{name}: {exc}") from exc
+    source, structure, wall = meshes[0], spec["print"], spec.get("wall_mm")
+    rotation = pose_of(pose, source) if pose else np.eye(4)
+    direction = rotation[2, :3]  # the build direction in the source frame
+
+    # one voxel size for all: each is solved as it lies in its file and again as printed
+    parts = [(mesh, turned) for mesh in meshes for turned in (None, rotation)]
+    first = choose_h(source, wall, h)[0]
+    sizes = [first] if h else [first, *(wall / n for n in (2, 1) if wall / n > first)]
+    coarse = next((size for size in sizes if not over_budget(parts, 1, size)), None)
+    if coarse is None:
+        raise Refused(f"over budget before allocation: at {sizes[-1]:.3g} mm a part needs {over_budget(parts, 1, sizes[-1])}")
+    warnings = ["walls under-resolved, ranking only"] if wall and coarse > wall / 2 + 1e-9 else []
+
+    for name, mesh in zip(names[1:], meshes[1:]):
+        check_copy(name, mesh, source, spec, coarse)
+    changes = [changes_of(source, mesh, spec) for mesh in meshes[1:]]
+
+    def solve(i, size, direction, **how):
+        try:
+            solution = Solution(meshes[i], spec, size, log, **how)
+        except (Refused, ValueError) as exc:
+            raise Refused(f"{names[i]}: {exc}") from exc
+        field = voxel_demand(solution, direction)
+        result = dict(
+            D=Scorer(solution)(direction), field=field, centres=solution.centres, spots=weak_spots(solution, field, most=12),  # 3 shown, the rest for ties
+            printed=solution.printed, symmetry=solution.symmetry, cases={c["name"]: c for c in spec["cases"]},
+        )
+        return result, solution
+
+    results, chosen, base = [], [], None
+    for i in range(len(meshes)):  # the solid screen, each in its file's frame
+        result, solution = solve(i, coarse, direction, origin=source.bounds[0], base=base)
+        base = solution.model.nodes if base is None else base
+        results.append(result)
+        chosen.append(worst_positions(solution, direction))
+        del solution  # one stiffness matrix at a time
+
+    fine = None
+    if structure:
+        fine, warning = structure_h([(mesh, rotation) for mesh in meshes], spec, chosen, coarse)
+        if warning:
+            warnings.append(warning if fine else f"{warning}; the grams still count walls and infill")
+    if fine:
+        corner, base = (source.vertices @ rotation[:3, :3].T).min(0), None
+        for i in range(len(meshes)):
+            symmetry = results[i]["symmetry"]
+            results[i], solution = solve(i, fine, UP, pose=rotation, structure=structure, chosen=chosen[i], origin=corner, base=base)
+            results[i]["symmetry"] = symmetry
+            base = solution.model.nodes if base is None else base
+            del solution
+    elif structure:  # not solved with structure, but the plastic is still counted with it
+        for i, mesh in enumerate(meshes):
+            turned = mesh.copy()
+            turned.apply_transform(rotation)
+            grid, _ = fem.voxelise(turned, coarse)
+            share, infill = print_field(grid, coarse, structure)
+            results[i]["printed"] = (share + (1 - share) * infill)[grid].mean()
+
+    density = DENSITY.get(spec["material"]["name"], DENSITY["PLA"])
+    supports = [Supports(mesh, bed)(direction)[0] for mesh in meshes]
+    for mesh, result, support in zip(meshes, results, supports):
+        result["grams"] = density * mesh.volume * result["printed"] / 1000
+        result["support"] = support
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    rows = compare_rows(names, results, changes)
+    spot_picture(
+        [(name, mesh, {"rotation": rotation}, r["centres"], r["field"], r["spots"][:3]) for name, mesh, r in zip(names, meshes, results)],
+        out / "compare.png", key="value", changes=[None, *((added, removed) for added, removed, _ in changes)],
+        label="demand, as MPa on a part printed lying (estimate)",
+    )
+    notes = [
+        f"- Pose: {'from ' + Path(pose).name if pose else 'as in the file'} (source [{', '.join(f'{v:.2f}' for v in np.round(direction, 2) + 0.0)}] points up)",
+        f"- Modelled as: {print_text(structure if fine else None)}",
+        f"- Checked: {len(spec.get('keep', []))} keep and {len(spec.get('keep_out', []))} keep_out regions"
+        + ("" if spec.get("keep") or spec.get("keep_out") else " (none given, so fits and clearances were not checked)"),
+        f"- Voxels {coarse:.3g} mm solid" + (f", {fine:.3g} mm with walls and infill" if fine else "") + f", the same for every file; {time.time() - start:.0f} s",
+        *(
+            f"- Load around an axis, {case_name!r}, {name}: {m}-fold symmetry used"
+            for name, r in zip(names, results) for case_name, m in r["symmetry"]
+        ),
+        *(f"- **Warning: {w}.**" for w in warnings),
+    ]
+    (out / "compare.md").write_text(compare_text(names, spec, rows, results, notes, density), encoding="utf8")
+    log("\n".join(row["summary"] for row in rows[1:]))
+    log(f"wrote {out / 'compare.md'} in {time.time() - start:.0f} s")
+    return dict(rows=rows, warnings=warnings, coarse=coarse, fine=fine)
+
+
+def compare_rows(names, results, changes):
+    """One row per file, the source first; a copy that breaks a rule is never called stronger."""
+    first = results[0]
+    rows = []
+    for name, result, change in zip(names, results, [None, *changes]):
+        added, removed, broken = change or (None, None, [])
+        ratio = first["D"] / result["D"]
+        grams = round(result["grams"] - first["grams"], 1) + 0.0
+        support = round(result["support"] - first["support"], 1) + 0.0
+        if broken:
+            verdict = "breaks " + "; ".join(broken)
+        elif ratio > EQUAL:
+            verdict = "stronger"
+        elif ratio < 1 / EQUAL:
+            verdict = "weaker"
+        else:
+            verdict = "no real difference"
+        where = ""
+        if result["spots"]:
+            spot = result["spots"][0]
+            where = f"{KINDS[spot['kind']]} at [{', '.join(f'{v:.1f}' for v in spot['at'])}]"
+            if change and first["spots"]:
+                # any source place as bad as its worst counts: mirror twins and other ties are not a move
+                ties = [s for s in first["spots"] if s["demand"] * EQUAL >= first["spots"][0]["demand"]]
+                same = any(s["case"] == spot["case"] and same_place(first["cases"][s["case"]], s["at"], spot["at"]) for s in ties)
+                where = f"{'same place' if same else 'moved'}: {where}"
+        summary = f"- {name}: " + (
+            f"{verdict}; not a candidate" if broken
+            else f"{verdict} (holds about {ratio:.2f} times what the source holds), {grams:+.1f} g, support {support:+.1f} cm3"
+        )
+        rows.append(dict(
+            name=name, verdict=verdict if change else "source", ratio=ratio, grams=result["grams"], grams_change=grams,
+            support=result["support"], support_change=support, broken=broken, where=where, summary=summary,
+            added=added.volume if change and len(added.faces) else 0.0, removed=removed.volume if change and len(removed.faces) else 0.0,
+        ))
+    return rows
+
+
+def compare_text(names, spec, rows, results, notes, density):
+    lines = [f"# Changed copies of {names[0]}", "", *(row["summary"] for row in rows[1:]), ""]
+    header = ["File", "Verdict", "Holds (times the source)", "Plastic (g, estimate)", "Change (g)", "Support (cm3)", "Change (cm3)", "Added (mm3)", "Removed (mm3)", "Worst spot"]
+    lines += ["| " + " | ".join(header) + " |", "|---" * len(header) + "|"]
+    for row in rows:
+        cells = [
+            row["name"], row["verdict"], f"{row['ratio']:.2f}", f"{row['grams']:.1f}", f"{row['grams_change']:+.1f}",
+            f"{row['support']:.1f}", f"{row['support_change']:+.1f}", f"{row['added']:.1f}", f"{row['removed']:.1f}", row["where"],
+        ]
+        lines.append("| " + " | ".join(cells) + " |")
+    lines += [
+        "",
+        f"Ratios within {EQUAL} of each other are no real difference. Grams are {density:g} g/cm3 times the volume times the printed share "
+        "of the voxels: an estimate, not sliced grams. Clamps, loads and the zones left out around them are the source's in every file, "
+        "so material added there is neither clamped nor loaded.",
+        "",
+        f"- Use: {spec.get('use', 'not stated')}",
+        f"- Material: {spec['material']['name']}, strength between layers / within layers = {spec['material']['k']:.2f}",
+        *notes,
+    ]
+    for name, result in zip(names, results):
+        lines += ["", f"## Weak spots, {name}", "", *spot_lines(result["spots"][:3], spec["material"]["X_MPa"])]
+    return "\n".join(lines) + "\n"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["mark", "analyse"])
+    parser.add_argument("command", choices=["mark", "analyse", "compare"])
     parser.add_argument("part", help="STL or single-object 3MF, millimetres")
     parser.add_argument("load_case", help="load case JSON")
-    parser.add_argument("-o", "--out", help="output directory (default: <part>-strength next to the part)")
+    parser.add_argument("copies", nargs="*", help="compare: changed copies of the part, in its frame")
+    parser.add_argument("--pose", help="compare: an STL that analyse exported for the part (default: the pose in its file)")
+    parser.add_argument("-o", "--out", help="output directory (default: <part>-strength or <part>-compare next to the part)")
     parser.add_argument("--h", type=float, help="voxel size in mm (default: wall_mm / 3, else / 2)")
     parser.add_argument("--bed", type=float, default=270.0, help="side of the square print bed in mm")
-    args = parser.parse_args(argv)
+    args = parser.parse_intermixed_args(argv)
+    comparing = args.command == "compare"
+    if bool(args.copies) != comparing or (args.pose and not comparing):
+        parser.error("compare takes changed copies and may take --pose; the other commands take neither")
     try:
         import resource
 
         resource.setrlimit(resource.RLIMIT_AS, (MAX_MEMORY, resource.getrlimit(resource.RLIMIT_AS)[1]))
     except (ImportError, ValueError, OSError):
         print("warning: no memory limit on this system")
-    out = Path(args.out or Path(args.part).with_name(Path(args.part).stem + "-strength"))
+    out = Path(args.out or Path(args.part).with_name(Path(args.part).stem + ("-compare" if comparing else "-strength")))
 
     def log(text):
         print(text, flush=True)
@@ -962,6 +1310,8 @@ def main(argv=None):
             out.mkdir(parents=True, exist_ok=True)
             mark_picture(mesh, spec, args.h or spec.get("wall_mm", 1.5) / 2, out / "mark.png")
             log(f"wrote {out / 'mark.png'}")
+        elif comparing:
+            compare(args.part, args.load_case, args.copies, out, args.pose, args.h, args.bed, log)
         else:
             analyse(args.part, args.load_case, out, args.h, args.bed, log)
     except (Refused, ValueError, MemoryError, OSError) as exc:

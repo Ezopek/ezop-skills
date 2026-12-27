@@ -1,6 +1,6 @@
 # Print orientation and strength
 
-`scripts/print_strength.py` (solver in `scripts/print_strength_fem.py`) answers, for one part under one load: which build pose is stronger, where the layers would part, and gives an STL already turned to that pose. "Keep the pose you have" is a normal answer.
+`scripts/print_strength.py` (solver in `scripts/print_strength_fem.py`) answers, for one part under one load: which build pose is stronger, where the layers would part, and gives an STL already turned to that pose. It also measures changed copies of the part against it: still usable, how much stronger, how much plastic. "Keep the pose you have" is a normal answer.
 
 It is a linear, isotropic, static model with ideal clamps that counts walls, top and bottom layers and infill. Use it to **compare** poses or variants of one part and to locate weak spots. It does not model infill patterns, the weakness between neighbouring lines, contact, impact, fatigue or creep, and it does not promise a breaking load.
 
@@ -10,8 +10,9 @@ It is a linear, isotropic, static model with ideal clamps that counts walls, top
 2. `uv run scripts/print_strength.py mark part.stl load.json` draws held zones blue and loaded zones red with arrows (`mark.png`). The user confirms the picture, not the JSON.
 3. `uv run scripts/print_strength.py analyse part.stl load.json` writes `report.md`, `weak-spots.png`, `result.npz` (grid, unit-load displacements and stresses, scored poses) and one STL per offered pose.
 4. Open the chosen STL in the slicer and check the pose and the layer preview.
+5. For changed copies (chamfer, rib, holes, thinner sections): `uv run scripts/print_strength.py compare part.stl load.json copy1.stl copy2.stl` writes `<part>-compare/compare.md` and, beside it, `compare.png` (see Reinforcing and slimming).
 
-Output goes to `<part>-strength/` beside the part, or `-o DIR`; the source is never written. `uv` reads the dependencies from the script header. Input is an STL or a single-object, unpainted 3MF in millimetres, closed and solid; a painted or multi-object 3MF is refused.
+Output goes to `<part>-strength/` (`<part>-compare/` for `compare`) beside the part, or `-o DIR`; the source is never written. `uv` reads the dependencies from the script header. Input is an STL or a single-object, unpainted 3MF in millimetres, closed and solid; a painted or multi-object 3MF is refused.
 
 ## Load case
 
@@ -30,24 +31,44 @@ Output goes to `<part>-strength/` beside the part, or `-o DIR`; the source is ne
 - `set`: `fixed` (the direction as given), `either_sign` (also reversed), `any` (26 directions, no `direction` needed).
 - Loads in one case act together. Cases are alternatives; the worst counts.
 - `"around": {"axis": [0, 0, 1], "center": [0, 0, 0]}` on a case: the load may act at any angle about that axis. The script checks which turns leave part and clamps unchanged and solves the remaining load positions, so a part with little symmetry takes several times longer. A turn counts as unchanged when at most 0.5 % of sampled surface points end up more than 0.1 mm off the part, and at most 0.5 % change between held and free; `report.md` names the symmetry used, so check it against the part: a detail smaller than that share goes unnoticed.
-- `print`: how the part is printed. Defaults, each overridable: `{"walls": 3, "line_mm": 0.42, "top_layers": 4, "bottom_layers": 4, "layer_mm": 0.2, "infill": 0.15, "infill_exponent": 1.5}`. `"solid": true` (at the top level) models plain solid plastic instead. Ask what the user really prints with.
+- `print`: how the part is printed. Defaults, each overridable: `{"walls": 3, "line_mm": 0.42, "top_layers": 4, "bottom_layers": 4, "layer_mm": 0.2, "infill": 0.20, "infill_interior": 0.08, "infill_exponent": 1.5}`. `infill` is the density at the surface and `infill_interior` at the deepest point of the part; `infill` given alone, or both equal, is uniform infill. `"solid": true` (at the top level) models plain solid plastic instead. Ask what the user really prints with.
+- `keep` and `keep_out`, used by `compare`: lists of regions. In `keep` the geometry must stay as it is (fits, mating faces); in `keep_out` no material may be added. Both are checked by the volume of added and removed material inside the region: up to 0.5 mm³ is ignored as export noise, and a dimension of zero (a face) is padded by 0.1 mm each way. So the reported volume is only what lies inside the region, and a flat face under 5 mm² can never be flagged: give its box some depth.
 - `material`: a `type` (table below; PLA if omitted), or your own measured `X_MPa` (printed lying) and `Z_MPa` (printed standing). Only own values add an estimate to the report of how many times the stated loads the part holds (a multiple, not newtons: cases and loads can differ in size).
 
 ## Reading the result
 
 - Two figures per pose. **Times weaker, solid screen**: every candidate pose, as solid plastic. **Times weaker, with walls and infill**: only the listed poses, each voxelised in its own print frame. The choice, the STLs and the weak spots follow the second; act on it.
 - Poses within 1.15 count as equal: on a generated flanged hub the score moved by up to 5 % between voxel size h and h/2, and on a thin-walled real part a pose ratio moved by about 16 % between a too coarse and an adequate grid, slightly outside this band.
-- Offered, from the file's pose and the resting faces: the strongest, the one with the fewest supports, and one in between when it keeps most of both. **Keep as is** means the file's pose is within the equal band of the pose that would otherwise be advised and needs no more support: a gain inside the band never buys support.
+- Offered, from the file's pose and the resting faces: the strongest, the one with the fewest supports, and one in between when it keeps most of both. **Keep as is** means the file's pose is within the equal band of the pose that would otherwise be advised and needs no more support: a gain inside the band never buys support. The two bands can stack, so the lowest demand among the poses can be up to about 1.32 times lower than that of keep as is; the verdict then names that pose and its support.
 - A **tilted** pose never leads (unless no resting pose fits the bed). One clearly stronger than every resting pose is an extra row, `stronger if tilted`, with its STL and a sentence in the verdict. It has no face on the bed, needs feet or fins (`design-and-fit-gates.md`, section 1.1) and often much support, and its lead rests on a single peak that another way of measuring can erase. Consider it only if the corner cannot be reinforced.
 - The figures choose between poses and variants; they do not promise a load.
 - The score is the single worst point, so it follows stress concentrations. A sharp inside corner raises it; that is where printed parts start to split, but read the picture to see how local it is.
 - Support volume, contact area and height compare poses; they are not the slicer's numbers.
 - A warning "walls under-resolved, ranking only" means the budget forced less than two voxels across `wall_mm`.
 
+## Reinforcing and slimming
+
+The copies are drawn in CAD, part by part; the script generates no geometry.
+
+1. List what the part must keep doing: what it fits, mates with or slides onto, what it holds, what must stay clear around it. Turn each surface that must not move into a `keep` region and each space something else needs into a `keep_out` region. Requirements that are not surfaces (a capacity, an air path) are checked by hand.
+2. Run `analyse` on the part and read the weak spots.
+3. Draw copies in the part's own coordinates, leaving the source file untouched. For strength, a chamfer or rib at the weak spot (Strengthening fixes). For a saving, holes or thinner sections where the picture is dark. A small hole adds walls and can cost plastic. Export with the same tessellation as the source, or a re-segmented bore alone can exceed the `keep` tolerance.
+4. `compare` all copies in one run, with `--pose FILE.stl` (an STL that `analyse` exported for the part) when it will not be printed as it lies in its file. Show the user `compare.png` and say per copy what changed, how much stronger or weaker, how many grams and how much support.
+5. Judge a saving by sliced grams in the end: slice the part and the chosen copy with the same profile.
+
+What `compare` does:
+
+- Every file is solved in one pose, on one voxel grid, under one load case, falling back to coarser voxels and to solid as `analyse` does, and the report says so. `wall_mm` must be the thinnest loaded wall across **all** files.
+- "Holds x times as much" is the part's demand divided by the copy's, under the layer rule below. Within 1.15 it is "no real difference", which still allows about 13 % less: when slimming, read the ratio too.
+- A copy that breaks `keep` or `keep_out` is reported with place and volume and is never called better.
+- Clamps, loads and the zones left out around them are the part's own in every file: added material is neither clamped nor loaded, so added material cannot win by moving them. A change to a held or loaded surface is outside what this compares.
+- Refused: a copy that is not watertight, is more than one body, or keeps under 90 % of the voxel nodes of a clamp or load region (a voxel-scale check).
+- Grams are a data-sheet density (PLA 1.24, PETG 1.27, ABS 1.04, ASA 1.07, PC 1.2 g/cm³, own materials 1.24) times volume times the printed share from walls, skins and infill. They are an estimate, not sliced grams.
+
 ## Print structure
 
 - The screen solves the part as solid and ranks all candidate poses. The offered poses and the file's pose are then solved again in their print frame: walls run along the layer outlines, skins under and over open space, so the field differs from pose to pose. The best other resting pose of the screen is solved too, so that walls and infill can overturn "keep as is". A pose the screen ranked lower is not rechecked. If a turned pose does not fit the budget (cells, elements, or load states times elements), nothing is checked and the report says so.
-- Each voxel gets the share of it lying within the wall or skin depth, and stiffness `share + (1 - share) × infill^1.5`. The exponent is an **assumption** (no measurement behind it); the tests check that exponents 1 and 2 rank two variants the same way, not that the values are right.
+- Each voxel gets the share of it lying within the wall or skin depth, and stiffness `share + (1 - share) × infill^1.5`. Graded infill runs linearly with the distance to the nearest surface, top and bottom included, from `infill` there to `infill_interior` at the deepest point of the part. That is OrcaSlicer's Adaptive density with a linear gradient in its distance modes (Gyroid and TPMS patterns); its Lobes mode, which grades every part behind a narrower neck towards its own center, is only approximated. A thick boss anywhere sets the deepest point for the whole part, in the slicer too. The exponent is an **assumption** (no measurement behind it); the tests check that exponents 1 and 2 rank two variants the same way, not that the values are right.
 - Only voxels that are at least half wall or skin are fitted and scored: a fit across a soft core reads stress wrong.
 - Of the load positions of the screen, only the worst (at most three, within 90 % of the worst) are solved again.
 - Skins need voxels of at most half their thickness (0.4 mm for four 0.2 mm layers). When the budget does not allow that, the report says so: the figures with structure then come from the screen's coarser voxels and are approximate.
@@ -97,7 +118,7 @@ No usable value was found for TPU, carbon-filled PLA or PETG, or standing nylon.
 
 ## Strengthening fixes
 
-The report names the kind of each weak spot. Change a named sibling, never the source, keep mating surfaces untouched, and run `analyse` again on the changed part.
+The report names the kind of each weak spot. Change a named sibling, never the source, keep mating surfaces untouched, and measure it with `compare` (above).
 
 | Kind of spot | Try |
 |---|---|
@@ -119,5 +140,5 @@ Measured process tips:
 
 No measurement was found in the pages read for part-cooling fan, walls against infill, screws or rods in compression, extra cut-outs or fillets.
 
-A model comparison, not a print test (rim pull on one flanged hub, worst layer, solid and with walls and infill alike): a 1.5 × 1.5 mm chamfer at the corner cut the pull across layers by about 45 %, one 1.5 mm out and 3 mm up by about 60-70 %; 5 mm up added little.
+A model comparison, not a print test (rim pull on one flanged hub, worst layer, solid and with walls and 15 % uniform infill alike): a 1.5 × 1.5 mm chamfer at the corner cut the pull across layers by about 45 %, one 1.5 mm out and 3 mm up by about 60-70 %; 5 mm up added little.
  See also `design-and-fit-gates.md`, section 1; slicer settings and material behaviour belong to the printing workflow.

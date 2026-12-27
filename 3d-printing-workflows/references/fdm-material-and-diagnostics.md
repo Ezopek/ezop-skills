@@ -19,6 +19,7 @@ Reusable principles, not a profile to copy. Printer-specific references, the act
 
 - Layer height is a surface-versus-time decision; adaptive layers help where vertical regions can stay coarse while curves gain resolution.
 - For strength add **walls before global infill**. Infill percentage is not a universal strength dial; load path, shell thickness, orientation and material dominate. Use local modifiers for bolt zones instead of globally densifying.
+- OrcaSlicer 2.5.5 offers experimental Adaptive density for sparse infill with Gyroid and TPMS patterns: the density grades by the part's shape (distance from its surface), not by its load, and while it is on `gyroid_optimized` is switched off.
 - A larger nozzle or wider extrusion saves time only if the real hotend and filament have volumetric-flow headroom and the geometry still meets needs.
 - Consider reorientation and a support-free CAD change before adding support. Tree versus normal or snug support is geometry-dependent; slice preview is the authority.
 

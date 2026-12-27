@@ -174,13 +174,13 @@ class Hub(unittest.TestCase):
             self.assertAlmostEqual(short_score(n) / long_score(n), 1, delta=0.03, msg=str(n))
 
 
-def stresses(corners, k):
+def stresses(corners, k, turns=(np.eye(3),)):
     """A solution holding only these corner stresses (p, 8, Voigt 6): what scoring reads, no solve."""
     scored = np.ones(len(corners), bool)
     return SimpleNamespace(
         spec={"material": {"k": k}},
         model=SimpleNamespace(el=np.zeros((len(corners), 3))),
-        states=lambda: iter([(0, [np.eye(3)], scored, corners.astype(np.float32))]),
+        states=lambda: iter([(0, list(turns), scored, corners.astype(np.float32))]),
     )
 
 
@@ -199,19 +199,31 @@ class Rule(unittest.TestCase):
         random = np.random.default_rng(1)
         corners = random.normal(size=(3000, 8, 6)) * random.lognormal(0, 1, size=(3000, 1, 1))
         directions = ps.sphere(20)
+        turns = [ps.turn(angle, {"axis": [1, 2, 3]})[:3, :3] for angle in (0, 90, 200)]
         for k in (0.3, 0.5, 1.2):
-            solution = stresses(corners, k)
+            solution = stresses(corners, k, turns)
             scorer = ps.Scorer(solution)
             self.assertLess(len(scorer.groups[0][2]), corners.size // 6, "nothing was pruned")
             t = ps.tensor(corners.astype(np.float32).reshape(-1, 6))
             floor = float(np.linalg.eigvalsh(t)[:, -1].max())
             for n in directions:
-                everything = max(floor, float(ps.demand(t, n.astype(np.float32)[:, None], k)[3].max()))
+                turned = np.array([r.T @ n for r in turns], np.float32).T
+                everything = max(floor, float(ps.demand(t, turned, k)[3].max()))
                 self.assertAlmostEqual(scorer(n) / everything, 1, delta=1e-5)
             self.assertAlmostEqual(ps.voxel_demand(solution, directions[3])["value"].max() / scorer(directions[3]), 1, delta=1e-5)
 
 
 class Structure(unittest.TestCase):
+    def test_graded_infill_runs_from_the_surface_to_the_deepest_point(self):
+        grid = np.ones((41, 41, 41), bool)
+        density = ps.fem.infill_density(grid, 0.5, 0.2, 0.08)
+        self.assertAlmostEqual(density[0, 20, 20], 0.2 - 0.12 * 0.5 / 20.5, delta=1e-9)  # half a voxel deep
+        self.assertAlmostEqual(density[20, 20, 20], 0.08, delta=1e-9)
+        self.assertAlmostEqual(density.mean(), 0.2 - 0.12 / 4, delta=0.004)  # mean depth of a cube is a quarter
+        self.assertTrue((ps.fem.infill_density(grid, 0.5, 0.15, 0.15) == 0.15).all())
+        self.assertEqual(ps.read_print({"print": {"infill": 0.4}})["infill_interior"], 0.4)
+        self.assertEqual(ps.read_print({})["infill_interior"], 0.08)
+
     def test_walls_and_skins_take_their_share_of_a_box_at_any_voxel_size(self):
         expected = 10 * 10 * 4 - (10 - 2 * 1.0) ** 2 * (4 - 2 * 0.8)  # all but the infill core
         for h in (0.4, 0.5):
@@ -226,11 +238,11 @@ class Structure(unittest.TestCase):
         tilted = [{"rotation": trimesh.transformations.rotation_matrix(np.pi / 4, [1, 0, 0])}]
         flat = [{"rotation": np.eye(4)}]
         with mock.patch.object(ps.fem, "voxelise", side_effect=AssertionError("allocated")):
-            self.assertEqual(ps.structure_h(plate_, case, flat, one, 0.5), (0.4, ""))
-            h, warning = ps.structure_h(plate_, case, tilted, one, 0.5)  # 17 million cells at 0.4 once tilted
+            self.assertEqual(ps.structure_h([(plate_, flat[0]["rotation"])], case, one, 0.5), (0.4, ""))
+            h, warning = ps.structure_h([(plate_, tilted[0]["rotation"])], case, one, 0.5)  # 17 million cells at 0.4 once tilted
             self.assertEqual(h, 0.5)
             self.assertIn("skins not resolved", warning)
-            h, warning = ps.structure_h(plate_, case, tilted, one, 0.4)
+            h, warning = ps.structure_h([(plate_, tilted[0]["rotation"])], case, one, 0.4)
             self.assertIsNone(h)
             self.assertIn("not checked", warning)
 
@@ -288,6 +300,7 @@ class Poses(unittest.TestCase):
         self.assertIn("No breaking load is given", report)
         self.assertIn("Times weaker, with walls and infill", report)
         self.assertIn("Modelled as: 3 walls", report)
+        self.assertIn("graded from 20% at the surface to 8% at the deepest point", report)
         self.assertIn("best other resting pose, for comparison", report)
         self.assertNotIn("Holds about", report)
         for name in ("part-keep-as-is.stl", "weak-spots.png", "result.npz"):
@@ -342,6 +355,7 @@ class Poses(unittest.TestCase):
         with mock.patch.object(ps, "candidates", return_value=(own, pool)):
             verdict = ps.analyse(part, self.folder / "load.json", self.folder / "out", log=quiet)["verdict"]
         self.assertTrue(verdict.startswith("Keep the pose you have"), verdict)
+        self.assertIn("about 1.2 times, with about 100 cm3 of support (file pose: 5)", verdict)  # the bands stack
 
     def test_the_report_names_the_symmetry_and_a_refused_screen_names_a_larger_h(self):
         case = json.loads(json.dumps(PLATE_CASE))
@@ -447,6 +461,176 @@ class Poses(unittest.TestCase):
         code, output = run("analyse", plate(), {**PLATE_CASE, "material": {"type": "TPU"}}, self.folder)
         self.assertEqual(code, 2)
         self.assertIn("no default for filament type", output)
+
+
+def bracket(*added, removed=None):
+    """An L with a free tab at the far end of its base, plus what a changed copy adds or removes."""
+    mesh = trimesh.boolean.union([box([0, 0, 0], [40, 12, 4]), box([0, 0, 0], [4, 12, 20]), *added], engine="manifold")
+    return mesh if removed is None else trimesh.boolean.difference([mesh, removed], engine="manifold")
+
+
+def prism(points, start, end):
+    return trimesh.PointCloud([[x, y, z] for y in (start, end) for x, z in points]).convex_hull
+
+
+BRACKET_CASE = {
+    "wall_mm": 4,
+    "print": {"layer_mm": 0.25},
+    "fixed": [{"box": [[8, 0, 0], [20, 12, 0]]}],
+    "cases": [{"name": "push the upright", "loads": [{"region": {"box": [[0, 0, 20], [4, 12, 20]]}, "force_N": 20, "direction": [-1, 0, 0]}]}],
+    "keep": [{"box": [[0, 0, 0], [0, 12, 18]]}],  # the upright's outer face mates with something
+    "keep_out": [{"box": [[10, 0, 11], [18, 12, 18]]}],
+}
+
+
+def compare(folder, copies, case=BRACKET_CASE, *extra):
+    for name, mesh in {"plain": bracket(), **copies}.items():
+        mesh.export(folder / f"{name}.stl")
+    (folder / "load.json").write_text(json.dumps(case))
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        arguments = ["compare", folder / "plain.stl", folder / "load.json", *(folder / f"{name}.stl" for name in copies)]
+        code = ps.main([str(a) for a in [*arguments, "-o", folder / "out", *extra]])
+    return code, out.getvalue() + err.getvalue()
+
+
+class Compare(unittest.TestCase):
+    """One run with walls and infill, shared by the assertions on it."""
+
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        folder = Path(temporary.name)
+        copies = {
+            "chamfer": bracket(prism([(3.5, 3.5), (10, 3.5), (3.5, 10)], 0, 12)),
+            "rib": bracket(prism([(3.5, 3.5), (16, 3.5), (3.5, 16)], 4, 8)),
+            "slot": bracket(removed=box([23, 3, -1], [37, 9, 5])),
+            "same": bracket(),
+        }
+        run_compare, results = ps.compare, {}
+
+        def keep_result(*args, **kwargs):
+            results.update(run_compare(*args, **kwargs))
+
+        with mock.patch.object(ps, "compare", keep_result):
+            code, cls.output = compare(folder, copies)
+        assert code == 0, cls.output
+        cls.rows = {row["name"].removesuffix(".stl"): row for row in results["rows"]}
+        cls.report = (folder / "out" / "compare.md").read_text()
+        cls.picture = (folder / "out" / "compare.png").stat().st_size
+
+    def test_a_chamfer_and_a_rib_at_the_root_beat_the_plain_bracket(self):
+        for name in ("chamfer", "rib"):
+            row = self.rows[name]
+            print(f"\n  {name}: {row['ratio']:.2f} times, {row['grams_change']:+.1f} g", end="")
+            self.assertEqual(row["verdict"], "stronger", self.report)
+            self.assertGreater(row["ratio"], ps.EQUAL)
+            self.assertGreater(row["added"], 100)
+        self.assertTrue(self.rows["chamfer"]["where"].startswith("moved: "), self.rows["chamfer"]["where"])
+
+    def test_a_slot_in_a_free_tab_is_no_real_difference_and_lighter(self):
+        row = self.rows["slot"]
+        self.assertEqual(row["verdict"], "no real difference")
+        self.assertLess(row["grams"], self.rows["plain"]["grams"])
+        self.assertAlmostEqual(row["removed"], 14 * 6 * 4, delta=1)
+        self.assertTrue(row["where"].startswith("same place: layer pull at an inside corner at ["), row["where"])
+
+    def test_an_identical_copy_gives_one_and_nothing(self):
+        row = self.rows["same"]
+        self.assertAlmostEqual(row["ratio"], 1, places=6)
+        self.assertEqual((row["grams_change"], row["support_change"], row["added"], row["removed"]), (0, 0, 0, 0))
+
+    def test_the_report_and_picture_say_how_it_was_modelled(self):
+        self.assertIn("graded from 20% at the surface to 8% at the deepest point", self.report)
+        self.assertIn("an estimate, not sliced grams", self.report)
+        self.assertIn("Checked: 1 keep and 1 keep_out regions", self.report)
+        self.assertIn("## Weak spots, rib.stl", self.report)
+        self.assertGreater(self.picture, 10_000)
+
+
+class CompareRules(unittest.TestCase):
+    """Solid plastic or coarse voxels: what is refused, broken or fallen back does not need a fine solve."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+
+    def test_material_in_keep_out_and_a_moved_kept_face_are_reported_as_breaking(self):
+        copies = {"block": bracket(box([3.5, 0, 3.5], [12, 12, 13])), "shifted": bracket(box([-0.5, 0, 0], [1, 12, 18]))}
+        code, output = compare(self.folder, copies, {**BRACKET_CASE, "solid": True})
+        self.assertEqual(code, 0, output)
+        self.assertIn("block.stl: breaks keep_out 1: 48.0 mm3 added around [11.0, 6.0, 12.0]; not a candidate", output)
+        self.assertIn("shifted.stl: breaks keep 1: 21.6 mm3 added", output)
+        self.assertNotIn("stronger", output)
+
+    def test_added_material_is_not_clamped_and_does_not_move_what_is_scored(self):
+        # the clamp box reaches past the part's side, so a wider base would be clamped there if it counted
+        push = {**BRACKET_CASE["cases"][0]["loads"][0], "set": "fixed"}
+        case = spec([{"box": [[8, 0, 0], [20, 18, 0]]}], [push], wall=4)
+        source = ps.Solution(bracket(), case, 2.0, quiet)
+        wider = bracket(box([0, 0, 0], [40, 18, 4]))  # more base over the clamp plane
+        alone = ps.Solution(wider, case, 2.0, quiet)
+        compared = ps.Solution(wider, case, 2.0, quiet, origin=source.lo, base=source.model.nodes)
+        self.assertGreater(alone.model.fixed.sum(), source.model.fixed.sum())
+        self.assertEqual(compared.model.fixed.sum(), source.model.fixed.sum())
+
+        def voxels(solution, pick):
+            return {tuple(c) for c in np.round(solution.centres[pick], 3)}
+
+        everywhere = voxels(source, slice(None))
+        self.assertEqual(voxels(compared, compared.blocks[0][3]) & everywhere, voxels(source, source.blocks[0][3]))
+
+    def test_a_tie_in_the_source_is_not_a_move(self):
+        def result(*places):
+            spots = [dict(at=np.array(at, float), demand=16.0, kind="corner", case="push") for at in places]
+            return dict(D=16.0, grams=2.0, support=0.0, spots=spots, cases={"push": {"name": "push"}})
+
+        source = result([4, 12, 5], [4, 0, 5])
+        rows = ps.compare_rows(["part", "twin", "other"], [source, result([4, 0, 5]), result([20, 0, 5])], [(trimesh.Trimesh(), trimesh.Trimesh(), [])] * 2)
+        self.assertEqual(rows[1]["where"], "same place: layer pull at an inside corner at [4.0, 0.0, 5.0]")
+        self.assertTrue(rows[2]["where"].startswith("moved: "), rows[2]["where"])
+
+    def test_without_room_for_walls_and_infill_the_report_says_solid_and_still_counts_them_in_the_grams(self):
+        with mock.patch.object(ps, "structure_h", return_value=(None, "walls and infill were not checked: no room")):
+            code, output = compare(self.folder, {"same": bracket()})
+        self.assertEqual(code, 0, output)
+        report = (self.folder / "out" / "compare.md").read_text()
+        self.assertIn("Modelled as: solid plastic", report)
+        self.assertIn("no room; the grams still count walls and infill", report)
+        grams = float(report.split("| plain.stl |")[1].split("|")[2])
+        solid = 1.24 * bracket().volume / 1000
+        self.assertGreater(grams, 0.5 * solid)
+        self.assertLess(grams, 0.85 * solid)
+
+    def test_the_budget_falls_back_for_the_largest_copy(self):
+        with mock.patch.object(ps, "MAX_ELEMENTS", 1200):  # the plain part fits the first voxel size, the block does not
+            code, output = compare(self.folder, {"block": bracket(box([3.5, 0, 3.5], [12, 12, 13]))})
+        self.assertEqual(code, 0, output)
+        report = (self.folder / "out" / "compare.md").read_text()
+        self.assertIn("Voxels 2 mm solid, 2 mm with walls and infill, the same for every file", report)
+        self.assertIn("skins not resolved", report)
+
+    def test_the_pose_of_an_exported_stl_is_used_for_every_file(self):
+        turned = self.folder / "turned.stl"
+        ps.export_stl(bracket(), ps.Supports(bracket(), 270).rotation(ALONG_X), turned)
+        code, output = compare(self.folder, {"same": bracket()}, {**BRACKET_CASE, "solid": True}, "--pose", turned)
+        self.assertEqual(code, 0, output)
+        self.assertIn("from turned.stl (source [1.00, 0.00, 0.00] points up)", (self.folder / "out" / "compare.md").read_text())
+        box([0, 0, 0], [5, 5, 5]).export(turned)
+        code, output = compare(self.folder, {"same": bracket()}, {**BRACKET_CASE, "solid": True}, "--pose", turned)
+        self.assertIn("not a turned copy of the part", output)
+
+    def test_a_copy_that_is_two_bodies_or_lost_a_load_surface_is_refused(self):
+        loose = bracket(box([50, 0, 0], [55, 5, 4]))
+        code, output = compare(self.folder, {"loose": loose})
+        self.assertEqual(code, 2, output)
+        self.assertIn("loose.stl is 2 separate bodies", output)
+        cut = bracket(removed=box([-1, -1, 16], [5, 13, 21]))
+        code, output = compare(self.folder, {"cut": cut})
+        self.assertEqual(code, 2, output)
+        self.assertIn("no longer has that clamp or load surface", output)
 
 
 if __name__ == "__main__":
