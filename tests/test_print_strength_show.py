@@ -7,6 +7,7 @@
 Run for real: uv run tests/test_print_strength_show.py
 """
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -30,6 +31,10 @@ CASE = {
     "material": {"X_MPa": 60, "Z_MPa": 31},
     "cases": [{"name": "push the upright", "loads": [{**BRACKET_CASE["cases"][0]["loads"][0], "set": "either_sign"}]}],
 }
+
+
+def crash(*_):
+    os._exit(1)  # a renderer that takes its process with it
 
 
 class Data(unittest.TestCase):
@@ -62,9 +67,14 @@ class Data(unittest.TestCase):
 
     def test_a_part_alone_can_be_compared(self):
         with tempfile.TemporaryDirectory() as temporary:
+            out = Path(temporary) / "out"
+            out.mkdir()
+            for name in ("before-after.png", "film.mp4", "notes.txt"):
+                (out / name).write_text("from an earlier run")
             code, output = compare(Path(temporary), {}, {**CASE, "solid": True})
             self.assertEqual(code, 0, output)
-            meta, arrays = show.load_run(Path(temporary) / "out")
+            self.assertEqual([(out / name).exists() for name in ("before-after.png", "film.mp4", "notes.txt")], [False, False, True])
+            meta, arrays = show.load_run(out)
         self.assertEqual(len(meta["files"]), 1)
         self.assertNotIn("density_0", arrays)
 
@@ -159,6 +169,47 @@ class Data(unittest.TestCase):
             show.picture([folder], self.folder / "cut.png")
         self.assertEqual(len(notes), 2)
         self.assertEqual(notes[0], notes[1])
+
+    @unittest.skipIf(pyvista is None, "needs pyvista, pillow and imageio-ffmpeg")
+    def test_a_weak_place_off_the_cut_gets_no_ring_but_a_sentence(self):
+        from PIL import ImageDraw
+
+        def folder(along_the_width):  # the copy's weak place, this far from the original's
+            def change(meta, arrays):
+                source, copy = meta["cases"][0]["files"]
+                copy["spot"] = [source["spot"][0], source["spot"][1] + along_the_width, source["spot"][2]]
+
+            return self.altered(change)
+
+        real_cut, real_text, rings, words = show.cut_view, ImageDraw.ImageDraw.text, [], []
+
+        def cut(*args, **kwargs):
+            image, note = real_cut(*args, **kwargs)
+            rings.append(note["ring"])
+            return image, note
+
+        def write(draw, at, line, *args, **kwargs):
+            words.append(line)
+            return real_text(draw, at, line, *args, **kwargs)
+
+        with mock.patch.object(show, "cut_view", cut), mock.patch.object(ImageDraw.ImageDraw, "text", write):
+            for distance, expected in ((8, [True, False]), (0, [True, True])):
+                rings.clear(), words.clear()
+                show.picture([folder(distance)], self.folder / "ring.png")
+                self.assertEqual(rings, expected)
+                self.assertEqual("without a ring" in " ".join(words), not all(expected))
+
+    def test_folders_that_differ_in_setup_are_refused(self):
+        def change(meta, arrays):
+            meta["X_MPa"], meta["layer_mm"], meta["rotation"] = 55, 0.3, np.diag([-1.0, -1, 1, 1]).tolist()
+
+        with self.assertRaisesRegex(show.ps.Refused, "in pose, print settings, material strengths"):
+            show.picture([self.out, self.altered(change)])
+
+    @unittest.skipIf(pyvista is None, "needs pyvista, pillow and imageio-ffmpeg")
+    def test_a_renderer_that_dies_is_refused_not_waited_for(self):
+        with mock.patch.object(show, "render_range", crash), self.assertRaisesRegex(show.ps.Refused, "renderer crashed"):
+            show.film(self.out, out=self.folder / "crash.mp4", jobs=2)
 
     def test_a_voxel_outside_the_part_is_marked_not_given_the_infill(self):
         self.assertTrue(np.isnan(self.arrays["density_0"]).any())

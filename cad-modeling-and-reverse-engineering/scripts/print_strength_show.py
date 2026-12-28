@@ -20,6 +20,8 @@ import json
 import multiprocessing
 import subprocess
 import tempfile
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 import numpy as np
@@ -61,6 +63,7 @@ TEXT = {
         "cut": "Cut through the weak spot", "cut_text": "Dark: walls and skins. Light: infill, the shade is its density. Ring: weakest place.",
         "cut_solid": "Modelled as solid plastic.", "cut_shift": "The cut is moved {v} mm off the weak spot, to show the inside.",
         "cut_size": "Window {w} mm wide.",
+        "no_ring": "A panel without a ring has its weakest place outside this cut: see the view above.",
         "bars": "Load it holds, as a multiple of the original", "bars_one": "Load it holds",
         "same": "Ratios within {v} are no real difference.", "grams": "Grams without a slicer figure are estimates.",
     },
@@ -86,6 +89,7 @@ TEXT = {
         "cut": "Przekrój przez najsłabsze miejsce", "cut_text": "Ciemne: ścianki i powłoki. Jasne: wypełnienie, odcień to jego gęstość. Kółko: najsłabsze miejsce.",
         "cut_solid": "Policzone jak lity plastik.", "cut_shift": "Przekrój przesunięty o {v} mm od najsłabszego miejsca, żeby było widać środek.",
         "cut_size": "Okno szerokości {w} mm.",
+        "no_ring": "Panel bez kółka ma najsłabsze miejsce poza tym przekrojem: patrz widok wyżej.",
         "bars": "Ile siły zniesie, jako wielokrotność oryginału", "bars_one": "Ile siły zniesie",
         "same": "Różnice do {v} raza to żadna różnica.", "grams": "Gramy bez wyniku ze slicera to szacunek.",
     },
@@ -144,6 +148,15 @@ def reading(meta, case, multiple, lang):
 def verdict_colour(ratio):
     """Green for stronger than the source, red for weaker, near black inside the equal band."""
     return "#0b6b2e" if ratio > ps.EQUAL else "#b01010" if ratio < 1 / ps.EQUAL else "#222222"
+
+
+def setup_of(meta):
+    """What the folders of one picture must share besides the part files."""
+    return {
+        "pose": np.round(meta["rotation"], 6).tolist(),
+        "print settings": (meta["print"], meta["layer_mm"]),
+        "material strengths": (meta["X_MPa"], meta.get("k")),
+    }
 
 
 def coarse_grid(meta):
@@ -457,7 +470,7 @@ def cut_loops(mesh, origin, t, normal):
 
 
 def cut_view(mesh, frame, mark, arrays, i, meta, pixels=600):
-    """File i cut as `frame` says: walls and skins against infill, print layers over it, a ring at `mark`."""
+    """File i cut as `frame` says: walls and skins against infill, print layers over it, a ring at `mark` if it is there."""
     from PIL import Image, ImageDraw
 
     origin, t, window, centre = (frame[key] for key in ("origin", "t", "window", "centre"))
@@ -493,9 +506,13 @@ def cut_view(mesh, frame, mark, arrays, i, meta, pixels=600):
 
     for loop in loops:
         draw.line(list(zip(*pixel(loop))), fill=(40, 40, 40), width=2)
-    ring(draw, pixel(np.array([(mark - origin) @ t, mark[2] - origin[2]])), 24)
+    # a weak place off this plane or outside the window gets no ring: it would mark something else
+    at = pixel(np.array([(mark - origin) @ t, mark[2] - origin[2]]))
+    ringed = bool(abs((mark - origin) @ frame["normal"]) <= frame["shift"] + h and all(0 <= v < pixels for v in at))
+    if ringed:
+        ring(draw, at, 24)
     draw.rectangle((0, 0, pixels - 1, pixels - 1), outline="#c5c8cf", width=2)
-    return picture, dict(window=window, shift=frame["shift"], step=step)
+    return picture, dict(window=window, shift=frame["shift"], step=step, ring=ringed)
 
 
 def picture(folders, out=None, grams=None, minutes=None, labels=None, lang="en"):
@@ -504,10 +521,13 @@ def picture(folders, out=None, grams=None, minutes=None, labels=None, lang="en")
     text = TEXT[lang]
     runs = [load_run(folder) for folder in folders]
     meta, arrays = runs[0]
-    hashes = [file["sha256"] for file in meta["files"]]
+    hashes, setup = [file["sha256"] for file in meta["files"]], setup_of(meta)
     for folder, (other, _) in zip(folders, runs):
         if [file["sha256"] for file in other["files"]] != hashes:
             raise ps.Refused(f"{folder} compares other part files than {folders[0]}: one picture needs the same files")
+        differs = [what for what, value in setup_of(other).items() if value != setup[what]]
+        if differs:
+            raise ps.Refused(f"{folder} differs from {folders[0]} in {', '.join(differs)}: one picture needs the same")
     count = len(meta["files"])
     for name, values in (("--grams", grams), ("--minutes", minutes), ("--labels", labels)):
         if values is not None and len(values) != count:
@@ -573,6 +593,8 @@ def picture(folders, out=None, grams=None, minutes=None, labels=None, lang="en")
                 text["cut_size"].format(w=number(notes[0]["window"], 0, lang))]
     if notes[0]["shift"] > 0.05:
         cut_text.append(text["cut_shift"].format(v=number(notes[0]["shift"], 1, lang)))
+    if not all(note["ring"] for note in notes):
+        cut_text.append(text["no_ring"])
     cut_text = " ".join(part[0].upper() + part[1:] for part in cut_text)
     y = wrapped(draw, width / 2, y, cut_text, 31, width - 60, "#333333") + 34
 
@@ -869,8 +891,12 @@ def film(folder, case=None, copy=None, labels=None, up=None, view=None, lang="en
     with tempfile.TemporaryDirectory() as temporary:
         pieces = [(plan, int(a), int(b), Path(temporary) / f"{n:02d}.mp4") for n, (a, b) in enumerate(zip(edges, edges[1:])) if b > a]
         # spawn: the graphics library does not survive a fork
-        with multiprocessing.get_context("spawn").Pool(len(pieces)) as pool:
-            pool.starmap(render_range, pieces)
+        # an executor, not a Pool: a worker that dies with the renderer raises here instead of being waited for
+        try:
+            with ProcessPoolExecutor(len(pieces), mp_context=multiprocessing.get_context("spawn")) as pool:
+                list(pool.map(render_range, *zip(*pieces)))
+        except BrokenProcessPool as exc:
+            raise ps.Refused("the renderer crashed: does this machine render off-screen?") from exc
         listing = Path(temporary) / "pieces.txt"
         listing.write_text("".join(f"file '{piece[3].name}'\n" for piece in pieces), encoding="utf8")
         subprocess.run(

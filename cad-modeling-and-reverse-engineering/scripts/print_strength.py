@@ -1374,7 +1374,8 @@ def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
         *(f"- **Warning: {w}.**" for w in warnings),
     ]
     (out / "compare.md").write_text(compare_text(names, spec, rows, results, notes, density), encoding="utf8")
-    (out / "compare.npz").unlink(missing_ok=True)
+    for stale in ("compare.npz", "before-after.png", "film.mp4"):  # drawn from an earlier run: not to be taken for this one
+        (out / stale).unlink(missing_ok=True)
     if lost:
         log(f"warning: compare.npz not written, so no picture or film from this run: {lost[0]}")
     else:
@@ -1410,7 +1411,7 @@ def save_film_data(path, paths, names, meshes, rotation, spec, rows, films, dens
             dict(name=name, sha256=hashlib.sha256(Path(p).read_bytes()).hexdigest(), grams=row["grams"], broken=bool(row["broken"]))
             for name, p, row in zip(names, paths, rows)
         ],
-        cases=cases, X_MPa=spec["material"]["X_MPa"], print=spec["print"], rotation=rotation.tolist(), **meta,
+        cases=cases, X_MPa=spec["material"]["X_MPa"], k=spec["material"]["k"], print=spec["print"], rotation=rotation.tolist(), **meta,
     )
     np.savez_compressed(path, meta=json.dumps(meta), **arrays)
 
