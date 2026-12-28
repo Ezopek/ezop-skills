@@ -54,6 +54,8 @@ TEXT = {
         "legend": "Grey: not scored. Blue: held. Violet: the load.",
         "tick": "Mark on the load bar: where the original gives way.",
         "solid": "Computed as solid plastic, without walls and infill.",
+        "coarse": "Coarse simulation grid for walls this thin: the figures and the kind of weak place are only approximate.",
+        "equal": "{name}: no real difference from the original",
         "sliced": "{g} g", "estimated": "about {g} g (estimate)", "no_rule": "breaks a keep rule",
         "shown": "Shown for the case “{case}”. Blue: held. Violet: loaded. Ring: weakest place.",
         "cut": "Cut through the weak spot", "cut_text": "Dark: walls and skins. Light: infill, the shade is its density. Ring: weakest place.",
@@ -77,6 +79,8 @@ TEXT = {
         "legend": "Szary: bez oceny. Niebieski: trzymane. Fioletowy: obciążenie.",
         "tick": "Znacznik na pasku siły: tu puszcza oryginał.",
         "solid": "Policzone jak lity plastik, bez ścianek i wypełnienia.",
+        "coarse": "Siatka symulacji za rzadka na tak cienkie ścianki: liczby i rodzaj słabego miejsca są tylko przybliżone.",
+        "equal": "{name}: bez realnej różnicy wobec oryginału",
         "sliced": "{g} g", "estimated": "ok. {g} g (szacunek)", "no_rule": "łamie zasadę zachowania kształtu",
         "shown": "Pokazany przypadek „{case}”. Niebieski: trzymane. Fioletowy: obciążone. Kółko: najsłabsze miejsce.",
         "cut": "Przekrój przez najsłabsze miejsce", "cut_text": "Ciemne: ścianki i powłoki. Jasne: wypełnienie, odcień to jego gęstość. Kółko: najsłabsze miejsce.",
@@ -140,6 +144,22 @@ def reading(meta, case, multiple, lang):
 def verdict_colour(ratio):
     """Green for stronger than the source, red for weaker, near black inside the equal band."""
     return "#0b6b2e" if ratio > ps.EQUAL else "#b01010" if ratio < 1 / ps.EQUAL else "#222222"
+
+
+def coarse_grid(meta):
+    """Whether the comparison warned that its voxels are too large for the walls or skins."""
+    return any(w.startswith(("walls under-resolved", "skins not resolved")) for w in meta.get("warnings", []))
+
+
+def default_labels(names):
+    """File stems; when two files share one, with as many folders as it takes to tell them apart."""
+    paths = [Path(name) for name in names]
+    labels = [path.stem for path in paths]
+    for parts in range(2, max(len(path.parts) for path in paths) + 1):
+        if len(set(labels)) == len(labels):
+            return labels
+        labels = [str(Path(*path.parts[-parts:])) for path in paths]
+    return labels
 
 
 def duration(minutes):
@@ -400,12 +420,10 @@ def colours_of(part, level):
 # ---------------------------------------------------------------- picture
 
 
-def cut_view(mesh, state, spot, mark, arrays, i, meta, pixels=600):
-    """A vertical cut through `spot`: walls and skins against infill, print layers over it, a ring at `mark`."""
-    from PIL import Image, ImageDraw
-
+def cut_frame(mesh, state, spot, meta):
+    """The vertical cut through `spot`: plane and window, taken from the original and used for every file."""
     spot = np.array(spot, float)
-    h, structure = meta["h"], meta["print"]
+    structure = meta["print"]
     held = state["nodes"][state["held"]].mean(0)
     loaded = state["nodes"][np.concatenate(state["loaded"])].mean(0)
     for along in (loaded - held, spot - mesh.bounds.mean(0), np.array([1.0, 0, 0])):
@@ -424,13 +442,27 @@ def cut_view(mesh, state, spot, mark, arrays, i, meta, pixels=600):
             shift = move if ahead > behind else -move
     origin = spot + shift * normal
 
-    section = mesh.section(plane_origin=origin, plane_normal=normal)
-    paths = section.discrete if section is not None else []  # a copy may have no material in this plane
-    loops = [np.stack([(path - origin) @ t, path[:, 2] - origin[2]], 1) for path in paths if len(path) > 2]
-    every = np.vstack([*loops, np.zeros((0 if loops else 1, 2))])
+    every = np.vstack(cut_loops(mesh, origin, t, normal) or [np.zeros((1, 2))])
     low, high = every.min(0), every.max(0)
     window = min((high - low).max() * 1.08 or np.inf, max(24.0, 18 * wall))
     centre = np.where(high - low > window, np.clip(0, low + 0.47 * window, high - 0.47 * window), (low + high) / 2)
+    return dict(origin=origin, t=t, normal=normal, shift=abs(shift), window=window, centre=centre)
+
+
+def cut_loops(mesh, origin, t, normal):
+    """The section's outlines in (along the plane, up) coordinates from `origin`."""
+    section = mesh.section(plane_origin=origin, plane_normal=normal)
+    paths = section.discrete if section is not None else []  # a copy may have no material in this plane
+    return [np.stack([(path - origin) @ t, path[:, 2] - origin[2]], 1) for path in paths if len(path) > 2]
+
+
+def cut_view(mesh, frame, mark, arrays, i, meta, pixels=600):
+    """File i cut as `frame` says: walls and skins against infill, print layers over it, a ring at `mark`."""
+    from PIL import Image, ImageDraw
+
+    origin, t, window, centre = (frame[key] for key in ("origin", "t", "window", "centre"))
+    h = meta["h"]
+    loops = cut_loops(mesh, origin, t, frame["normal"])
     per_mm = pixels / window
     offsets = (np.arange(pixels) + 0.5) / per_mm - window / 2
     a, b = np.meshgrid(centre[0] + offsets, centre[1] - offsets)
@@ -440,7 +472,7 @@ def cut_view(mesh, state, spot, mark, arrays, i, meta, pixels=600):
     density = np.ones(a.shape)
     if f"density_{i}" in arrays:
         field = arrays[f"density_{i}"].astype(float)
-        nearest = distance_transform_edt(field == 0, return_distances=False, return_indices=True)
+        nearest = distance_transform_edt(np.isnan(field), return_distances=False, return_indices=True)
         field = field[tuple(nearest)]  # voxel stairs at the surface take the value of the solid beside them
         points = origin + a[..., None] * t + b[..., None] * np.array([0, 0, 1.0])
         index = np.clip(((points - arrays[f"lo_{i}"]) / h).astype(int), 0, np.array(field.shape) - 1)
@@ -463,7 +495,7 @@ def cut_view(mesh, state, spot, mark, arrays, i, meta, pixels=600):
         draw.line(list(zip(*pixel(loop))), fill=(40, 40, 40), width=2)
     ring(draw, pixel(np.array([(mark - origin) @ t, mark[2] - origin[2]])), 24)
     draw.rectangle((0, 0, pixels - 1, pixels - 1), outline="#c5c8cf", width=2)
-    return picture, dict(window=window, shift=abs(shift), step=step)
+    return picture, dict(window=window, shift=frame["shift"], step=step)
 
 
 def picture(folders, out=None, grams=None, minutes=None, labels=None, lang="en"):
@@ -480,7 +512,8 @@ def picture(folders, out=None, grams=None, minutes=None, labels=None, lang="en")
     for name, values in (("--grams", grams), ("--minutes", minutes), ("--labels", labels)):
         if values is not None and len(values) != count:
             raise ps.Refused(f"{name} needs one value per file ({count})")
-    labels = labels or [Path(file["name"]).stem for file in meta["files"]]
+    labels = labels or default_labels([file["name"] for file in meta["files"]])
+    broken = [any(other["files"][i]["broken"] for other, _ in runs) for i in range(count)]  # rules may differ per folder
     c = int(np.argmax([case["files"][0]["D"] for case in meta["cases"]]))  # the case that governs the original
     case, h = meta["cases"][c], meta["h"]
     meshes = [mesh_of(arrays, i) for i in range(count)]
@@ -508,9 +541,9 @@ def picture(folders, out=None, grams=None, minutes=None, labels=None, lang="en")
         if minutes:
             weight += f" · {duration(minutes[i])}"
         draw.text((x, y + 56), weight, font=fitted(weight, column - 30, 32), fill="#333333", anchor="ma")
-        if file["broken"]:
+        if broken[i]:
             draw.text((x, y + 100), text["no_rule"], font=fitted(text["no_rule"], column - 30, 30, True), fill="#b01010", anchor="ma")
-    y += 100 + (44 if any(file["broken"] for file in meta["files"]) else 0)
+    y += 100 + (44 if any(broken) else 0)
 
     pl = plotter(camera)
     for i, (mesh, state) in enumerate(zip(meshes, states)):
@@ -526,9 +559,10 @@ def picture(folders, out=None, grams=None, minutes=None, labels=None, lang="en")
 
     y = wrapped(draw, width / 2, y, text["cut"], 36, width - 40, bold=True) + 6
     notes = []
-    for i, (mesh, state) in enumerate(zip(meshes, states)):
-        # one plane for every file: through the original's weak spot
-        image, note = cut_view(mesh, states[0], spots[0], spots[i], arrays, i, meta, column - 20)
+    # one plane and window for every file: through the original's weak spot
+    frame = cut_frame(meshes[0], states[0], spots[0], meta)
+    for i, mesh in enumerate(meshes):
+        image, note = cut_view(mesh, frame, spots[i], arrays, i, meta, column - 20)
         canvas.paste(image, (left + column * i + 10, y))
         draw.text((left + column * i + column / 2, y + column - 14), labels[i], font=fitted(labels[i], column - 30, 30, True), fill="#222222", anchor="ma")
         notes.append(note)
@@ -555,10 +589,14 @@ def picture(folders, out=None, grams=None, minutes=None, labels=None, lang="en")
                 absolute = reading(run_meta, item, strength_of(run_meta, item) / file["own"], lang)
                 value = " · ".join(value + ([absolute] if absolute else []))
                 long = (width - 600) * file["ratio"] / longest
-                draw.rectangle((40, y, 40 + long, y + 44), fill="#8a8a8a" if i == 0 else verdict_colour(file["ratio"]))
+                bad = run_meta["files"][i]["broken"]  # this folder's rules
+                draw.rectangle((40, y, 40 + long, y + 44), fill="#8a8a8a" if i == 0 else "#b01010" if bad else verdict_colour(file["ratio"]))
                 line = f"{value}   {labels[i]}"
                 draw.text((40 + long + 16, y + 22), line, font=fitted(line, width - 80 - long - 16, 30), fill="#222222", anchor="lm")
                 y += 52
+                if bad:  # on its own line: beside the longest bar it would be too small to read
+                    draw.text((40, y - 2), text["no_rule"], font=font(30, True), fill="#b01010")
+                    y += 42
             y += 22
     footnotes = [text["estimate"], text["short"]]
     if count > 1:
@@ -567,7 +605,9 @@ def picture(folders, out=None, grams=None, minutes=None, labels=None, lang="en")
         footnotes.append(text["grams"])
     if any(run_meta["solid"] and run_meta["print"] for run_meta, _ in runs):
         footnotes.append(text["solid"])
-    footnotes += [text["broken"].format(name=labels[i]) for i, file in enumerate(meta["files"]) if file["broken"]]
+    if any(coarse_grid(run_meta) for run_meta, _ in runs):
+        footnotes.append(text["coarse"])
+    footnotes += [text["broken"].format(name=labels[i]) for i in range(count) if broken[i]]
     y += 10
     for note in footnotes:
         y = wrapped(draw, 40, y, note, 30, width - 80, "#444444", anchor="la")
@@ -579,11 +619,18 @@ def picture(folders, out=None, grams=None, minutes=None, labels=None, lang="en")
 # ---------------------------------------------------------------- film
 
 
-def pick(names, wanted, what):
-    for i, name in enumerate(names):
-        if wanted in (name, Path(name).stem):
-            return i
-    raise ps.Refused(f"no {what} {wanted!r}: there are {', '.join(names)}")
+def pick(names, wanted, what, among=None):
+    """The one index in `among` whose name is `wanted`, or ends in it with or without the extension."""
+    among = range(len(names)) if among is None else among
+    parts = Path(wanted).parts
+
+    def ends(path):
+        return path.parts[-len(parts) :] == parts
+
+    found = [i for i in among if names[i] == wanted] or [i for i in among if ends(Path(names[i])) or ends(Path(names[i]).with_suffix(""))]
+    if len(found) == 1:
+        return found[0]
+    raise ps.Refused(f"{'more than one' if found else 'no'} {what} {wanted!r}: there are {', '.join(names[i] for i in among)}")
 
 
 def plan_film(folder, case=None, copy=None, labels=None, up=None, view=None, lang="en"):
@@ -594,14 +641,14 @@ def plan_film(folder, case=None, copy=None, labels=None, up=None, view=None, lan
     cases = [item["name"] for item in meta["cases"]]
     c = pick(cases, case, "case") if case else int(np.argmax([item["files"][0]["D"] for item in meta["cases"]]))
     if copy:
-        files = [0, pick(names, copy, "copy")]
+        files = [0, pick(names, copy, "copy", range(1, len(names)))]
     elif len(names) > 2:
         raise ps.Refused(f"the film takes the original and one copy: choose with --copy from {', '.join(names[1:])}")
     else:
         files = list(range(len(names)))
     if labels is not None and len(labels) != len(files):
         raise ps.Refused(f"--labels needs one label per filmed file ({len(files)})")
-    labels = labels or [Path(names[i]).stem for i in files]
+    labels = labels or [default_labels(names)[i] for i in files]
     case = meta["cases"][c]
     strength, h = strength_of(meta, case), meta["h"]
     breaks = [strength / case["files"][i]["D"] for i in files]  # multiples of the stated loads
@@ -668,6 +715,8 @@ def plan_film(folder, case=None, copy=None, labels=None, up=None, view=None, lan
         captions.append(text["tick"])
     if meta["solid"] and meta["print"]:
         captions.append(text["solid"])
+    if coarse_grid(meta):
+        captions.append(text["coarse"])
 
     # without X and Z the load at the break, and so the real movement there, is unknown
     moving = (text["not_to_scale"] if tier(meta, case) == 3
@@ -675,8 +724,8 @@ def plan_film(folder, case=None, copy=None, labels=None, up=None, view=None, lan
     verdict = None
     if len(files) == 2:
         ratio = case["files"][files[1]]["ratio"]
-        source = text["original"]
-        verdict = text["verdict"].format(name=labels[1], v=number(ratio, 2, lang), source=source), verdict_colour(ratio)
+        words = text["equal" if 1 / ps.EQUAL <= ratio <= ps.EQUAL else "verdict"]
+        verdict = words.format(name=labels[1], v=number(ratio, 2, lang), source=text["original"]), verdict_colour(ratio)
     return dict(
         folder=str(folder), c=c, files=files, labels=labels, lang=lang, turn=turn, camera=camera, stacked=stacked,
         breaks=breaks, last=last, exaggeration=exaggeration, travel=travel, step=step, captions=captions, verdict=verdict,

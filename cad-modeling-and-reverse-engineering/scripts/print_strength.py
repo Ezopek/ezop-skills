@@ -802,7 +802,10 @@ def film_data(i, solution, extra, n, cases, shared, pose, turned):
         _, rotation, weights = shared[c]
         state = state_data(solution, n, c, rotation, weights, pose, turned)
         state = state or state_data(one_position(c), n, c, rotation, weights, pose, turned)
-        state["own"] = own[c][0] if c in own else state["D"]
+        # every state the file was solved for counts, both signs of the extra position included, not only the filmed one
+        found = [own[c][0]] if c in own else []
+        found += [worst_states(solved[c], n)[c][0]] if c in solved else []
+        state["own"] = max([state["D"], *found])
         data.append(state)
     return data
 
@@ -1332,7 +1335,7 @@ def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
             results[i], solution = solve(i, fine, UP, pose=rotation, structure=structure, chosen=chosen[i], origin=corner, base=base)
             results[i]["symmetry"] = symmetry
             base = solution.model.nodes if base is None else base
-            densities[i] = solution.density, solution.lo
+            densities[i] = np.where(solution.grid, solution.density, np.nan), solution.lo  # NaN: no voxel there
             film(i, solution, UP, True, fine, pose=rotation, structure=structure, origin=corner, base=base)
             del solution
     elif structure:  # not solved with structure, but the plastic is still counted with it
@@ -1341,7 +1344,7 @@ def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
             turned.apply_transform(rotation)
             grid, lo = fem.voxelise(turned, coarse)
             share, infill = print_field(grid, coarse, structure)
-            densities[i] = share + (1 - share) * infill, lo
+            densities[i] = np.where(grid, share + (1 - share) * infill, np.nan), lo
             results[i]["printed"] = densities[i][0][grid].mean()
 
     density = DENSITY.get(spec["material"]["name"], DENSITY["PLA"])
@@ -1376,7 +1379,7 @@ def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
         log(f"warning: compare.npz not written, so no picture or film from this run: {lost[0]}")
     else:
         given = json.loads(Path(case).read_text(encoding="utf8"))
-        meta = dict(h=fine or coarse, layer_mm=given.get("print", {}).get("layer_mm", PRINT["layer_mm"]), solid=fine is None)
+        meta = dict(h=fine or coarse, layer_mm=given.get("print", {}).get("layer_mm", PRINT["layer_mm"]), solid=fine is None, warnings=warnings)
         save_film_data(out / "compare.npz", paths, names, meshes, rotation, spec, rows, films, densities, meta)
     log("\n".join(row["summary"] for row in rows[1:]))
     log(f"wrote {out / 'compare.md'} in {time.time() - start:.0f} s")

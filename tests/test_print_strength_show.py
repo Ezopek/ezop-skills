@@ -6,10 +6,12 @@
 
 Run for real: uv run tests/test_print_strength_show.py
 """
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -73,6 +75,94 @@ class Data(unittest.TestCase):
             with self.assertRaisesRegex(show.ps.Refused, "other part files"):
                 show.picture([self.out, Path(temporary) / "out"])
 
+    def altered(self, change):
+        """A copy of the run's folder with compare.npz changed by `change(meta, arrays)`."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        meta, arrays = show.load_run(self.out)
+        change(meta, arrays)
+        np.savez_compressed(Path(temporary.name) / "compare.npz", meta=json.dumps(meta), **arrays)
+        return Path(temporary.name)
+
+    def test_copy_is_looked_for_among_the_copies_only(self):
+        def rename(*names):
+            def change(meta, arrays):
+                meta["files"] = [{**meta["files"][min(i, 1)], "name": name} for i, name in enumerate(names)]
+
+            return self.altered(change)
+
+        folder = rename("original/part.stl", "rib/part.stl")
+        for wanted in ("part", "part.stl", "rib/part", "rib/part.stl"):
+            self.assertEqual(show.plan_film(folder, copy=wanted)["files"], [0, 1], wanted)
+        self.assertEqual(show.plan_film(folder)["labels"], ["original/part.stl", "rib/part.stl"])
+        deep = ["before/out/part.stl", "after/out/part.stl"]
+        self.assertEqual(show.default_labels(deep), deep)
+        with self.assertRaisesRegex(show.ps.Refused, "more than one copy 'part': there are rib/part.stl, slot/part.stl"):
+            show.plan_film(rename("original/part.stl", "rib/part.stl", "slot/part.stl"), copy="part")
+
+    def test_the_film_says_when_there_is_no_real_difference_and_when_the_grid_is_coarse(self):
+        def change(meta, arrays):
+            meta["cases"][0]["files"][1]["ratio"] = 1.05
+            meta["warnings"] = ["skins not resolved: that needs voxels of 0.2 mm"]
+
+        plan = show.plan_film(self.altered(change))
+        self.assertIn("no real difference", plan["verdict"][0])
+        self.assertIn(show.TEXT["en"]["coarse"], plan["captions"])
+        plain = show.plan_film(self.out)
+        self.assertIn("holds about", plain["verdict"][0])
+        self.assertNotIn(show.TEXT["en"]["coarse"], plain["captions"])
+
+    @unittest.skipIf(pyvista is None, "needs pyvista, pillow and imageio-ffmpeg")
+    def test_a_rule_broken_in_the_second_folder_colours_its_bar(self):
+        from PIL import ImageDraw
+
+        def folder(broken):
+            def change(meta, arrays):
+                meta["files"][1]["broken"] = broken
+                meta["cases"][0]["files"][1]["ratio"] = 2.0
+
+            return self.altered(change)
+
+        drawn = {"rectangle": [], "text": []}
+
+        def record(name):
+            real = getattr(ImageDraw.ImageDraw, name)
+
+            def call(self, *args, **kwargs):
+                drawn[name].append((args, kwargs))
+                return real(self, *args, **kwargs)
+
+            return mock.patch.object(ImageDraw.ImageDraw, name, call)
+
+        with record("rectangle"), record("text"):
+            show.picture([folder(False), folder(True)], self.folder / "two.png")
+        fills = [kwargs.get("fill") for _, kwargs in drawn["rectangle"]]
+        self.assertEqual((fills.count(show.verdict_colour(2.0)), fills.count(show.verdict_colour(0.5))), (1, 1))
+        words = " ".join(args[1] for args, _ in drawn["text"])
+        self.assertIn(show.TEXT["en"]["no_rule"], words)
+        self.assertIn("not a candidate", words)
+
+    @unittest.skipIf(pyvista is None, "needs pyvista, pillow and imageio-ffmpeg")
+    def test_every_file_is_cut_in_the_plane_and_window_of_the_original(self):
+        def shrink(meta, arrays):
+            arrays["vertices_1"] = arrays["vertices_1"] * 0.3  # another outline, and another wall beside the spot
+
+        folder, notes, real = self.altered(shrink), [], show.cut_view
+
+        def cut(*args, **kwargs):
+            image, note = real(*args, **kwargs)
+            notes.append((note["window"], note["shift"], note["step"]))
+            return image, note
+
+        with mock.patch.object(show, "cut_view", cut):
+            show.picture([folder], self.folder / "cut.png")
+        self.assertEqual(len(notes), 2)
+        self.assertEqual(notes[0], notes[1])
+
+    def test_a_voxel_outside_the_part_is_marked_not_given_the_infill(self):
+        self.assertTrue(np.isnan(self.arrays["density_0"]).any())
+        self.assertGreater(np.nanmin(self.arrays["density_0"]), 0)
+
     @unittest.skipIf(pyvista is None, "needs pyvista, pillow and imageio-ffmpeg")
     def test_a_picture_and_two_film_frames_render(self):
         path = show.picture([self.out], self.folder / "picture.png", grams=[4, 4.2], minutes=[20, 75], lang="pl")
@@ -82,6 +172,19 @@ class Data(unittest.TestCase):
         self.assertEqual(first.shape, last.shape)
         self.assertEqual((first.shape[0] % 2, first.shape[1] % 2), (0, 0))
         self.assertGreater((first != last).any(-1).sum(), 1000)
+
+
+class SecondCase(unittest.TestCase):
+    def test_a_copy_is_judged_by_both_signs_of_a_case_that_gets_no_full_check(self):
+        push = CASE["cases"][0]["loads"][0]
+        heavy = {"name": "heavy", "loads": [{**push, "set": "fixed", "force_N": 10 * push["force_N"]}]}
+        with tempfile.TemporaryDirectory() as temporary:
+            code, output = compare(Path(temporary), {"chamfer": bracket(prism([(3.5, 3.5), (10, 3.5), (3.5, 10)], 0, 12))}, {**CASE, "cases": [heavy, *CASE["cases"]]})
+            self.assertEqual(code, 0, output)
+            meta, _ = show.load_run(Path(temporary) / "out")
+        source, copy = meta["cases"][1]["files"]
+        self.assertGreater(copy["own"], copy["D"] * show.WEAKER, "the other sign, which only the extra solve saw")
+        self.assertAlmostEqual(copy["ratio"], source["own"] / copy["own"], places=3)
 
 
 class Plain(unittest.TestCase):
