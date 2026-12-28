@@ -357,6 +357,65 @@ class Poses(unittest.TestCase):
         self.assertTrue(verdict.startswith("Keep the pose you have"), verdict)
         self.assertIn("about 1.2 times, with about 100 cm3 of support (file pose: 5)", verdict)  # the bands stack
 
+    def test_resting_poses_tied_in_the_screen_are_all_checked_with_walls_and_infill(self):
+        def pose(n, d, support, kind="face"):
+            rotation = trimesh.geometry.align_vectors(n, [0, 0, 1])
+            return dict(n=np.array(n, float), kind=kind, D=d, support=support, contact=100.0, height=10.0, rotation=rotation)
+
+        own = pose([0, 0, 1], 2.0, 0.0, "file")
+        back, side = pose([1, 0, 0], 1.00, 0.0), pose([0, 1, 0], 1.01, 1.0)  # a tie: the screen passes the side over
+        mirrors = [pose([-1, 0, 0], 1.02, 1.0), pose([0, -1, 0], 1.03, 1.0), pose([0, 0, -1], 1.04, 1.0)]
+        diagonal = pose([1, 1, 0], 1.005, 1.0)  # turned, its voxel grid has more than twice the cells
+        part = self.folder / "part.stl"
+        plate().export(part)
+        (self.folder / "load.json").write_text(json.dumps(PLATE_CASE))
+        real = ps.check_structure
+
+        def walls_favour_the_side(mesh, spec, poses, chosen, h, log):
+            checked = real(mesh, spec, poses, chosen, 1.0, log)  # coarse: only the figures set here matter
+            for value, _ in checked.values():
+                value["D"] = 0.8 if np.array_equal(value["n"], side["n"]) else value["solid_D"]
+            return checked
+
+        for name, pool, limit, solved, left_out in (
+            ("cap", [own, mirrors[2], side, back, *mirrors[:2]], ps.MAX_CELLS, [back, own, side, *mirrors[:2]], 1),
+            ("budget", [own, back, diagonal, side], 60_000, [back, own, side], 1),
+        ):
+            with self.subTest(name), mock.patch.object(ps, "candidates", return_value=(own, pool)), \
+                    mock.patch.object(ps, "check_structure", side_effect=walls_favour_the_side) as check, \
+                    mock.patch.object(ps, "MAX_CELLS", limit):
+                result = ps.analyse(part, self.folder / "load.json", self.folder / name, log=quiet)
+                self.assertEqual([p["n"].tolist() for p in check.call_args.args[2]], [p["n"].tolist() for p in solved])
+                self.assertIn("Print it resting on a face (source [0.00, 1.00, 0.00] points up)", result["verdict"])
+                height = trimesh.load_mesh(self.folder / name / "part-strongest.stl").extents[2]
+                self.assertAlmostEqual(height, 20, places=4)  # the plate stands on its side
+                self.assertIn(f"{left_out} more resting pose(s)", (self.folder / name / "report.md").read_text())
+
+    def test_the_rival_row_follows_the_figures_with_walls_and_infill(self):
+        def pose(n, d, support, kind="face"):
+            rotation = trimesh.geometry.align_vectors(n, [0, 0, 1])
+            return dict(n=np.array(n, float), kind=kind, D=d, support=support, contact=100.0, height=10.0, rotation=rotation)
+
+        own = pose([0, 0, 1], 1.10, 5.0, "file")
+        screen_rival, tied = pose([1, 0, 0], 1.00, 30.0), pose([0, 1, 0], 1.05, 100.0)
+        part = self.folder / "part.stl"
+        plate().export(part)
+        (self.folder / "load.json").write_text(json.dumps(PLATE_CASE))
+        real = ps.check_structure
+
+        def walls_favour_the_tied_pose(mesh, spec, poses, chosen, h, log):
+            checked = real(mesh, spec, poses, chosen, 1.0, log)
+            for value, _ in checked.values():
+                value["D"] = 0.90 if np.array_equal(value["n"], tied["n"]) else value["solid_D"]
+            return checked
+
+        with mock.patch.object(ps, "candidates", return_value=(own, [own, screen_rival, tied])), \
+                mock.patch.object(ps, "check_structure", side_effect=walls_favour_the_tied_pose):
+            result = ps.analyse(part, self.folder / "load.json", self.folder / "out", log=quiet)
+        self.assertIn("if the support is worth it: resting on a face (source [0.00, 1.00, 0.00]", result["verdict"])
+        rival = dict(result["rows"])["best other resting pose, for comparison"]
+        self.assertEqual(rival["n"].tolist(), [0, 1, 0])
+
     def test_the_report_names_the_symmetry_and_a_refused_screen_names_a_larger_h(self):
         case = json.loads(json.dumps(PLATE_CASE))
         case["solid"] = True

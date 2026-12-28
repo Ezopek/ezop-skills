@@ -37,6 +37,7 @@ import print_strength_fem as fem
 MAX_CELLS, MAX_ELEMENTS, MAX_STATE_ELEMENTS, MAX_MEMORY = 12_000_000, 300_000, 6_000_000, 12 * 2**30
 WINDOW_MM = 2.0  # linearisation window, also the margin around fixed and loaded zones that is not scored
 EQUAL = 1.15  # poses whose demand is within this factor count as equally strong (grid sensitivity, see the reference)
+TIED_EXTRA = 3  # further resting poses tied with the strongest in the screen that are also checked with structure
 TILT_GAIN, TILT_DEG = 1.25, 22  # a tilted pose must beat every resting face this close by this much
 TURNS = 12  # load positions of an "around" case
 SYMMETRY_MISS, SYMMETRY_MM = 0.005, 0.1  # share of surface points a symmetry turn may move off the part, and by how far
@@ -905,7 +906,7 @@ def check_structure(mesh, spec, poses, chosen, h, log):
         log(f"checking with walls and infill: {describe(p)}")
         solution = Solution(mesh, spec, h, log, p["rotation"], spec["print"], positions)
         d = Scorer(solution)(UP)
-        solution.arrays = {}
+        solution.arrays, solution.model.ml = {}, None  # one multigrid hierarchy at a time
         checked[tuple(p["n"])] = ({**p, "D": d, "solid_D": p["D"]}, solution)
     return checked
 
@@ -929,16 +930,35 @@ def analyse(part, case, out, h=None, bed=270.0, log=print):
             rival = min(others, key=lambda p: p["D"])
             if not any(p is rival for p in shortlist):
                 shortlist.append(rival)
+        # walls and infill can separate resting poses that the solid screen ties (see EQUAL)
+        resting = [p for p in pool if p["kind"] != "tilted"]
+        low = min((p["D"] for p in resting), default=0)
+        tied = [p for p in resting if p["D"] <= low * EQUAL and not any(p is q for q in shortlist)]
+        tied.sort(key=lambda p: p["D"])
         chosen = [worst_positions(solution, p["n"]) for p in shortlist]
         fine, warning = structure_h([(mesh, p["rotation"]) for p in shortlist], spec, chosen, h)
         warnings += [warning] if warning else []
         if fine is None:
             spec, rival = {**spec, "print": None}, None
         else:
+            left = len(tied)
+            for p in tied[:TIED_EXTRA]:
+                positions = worst_positions(solution, p["n"])
+                # only at the others' voxel size: an extra pose never coarsens or cancels their check
+                if not over_budget([(mesh, p["rotation"])], load_states(spec, [c for c, _ in positions]), fine):
+                    shortlist.append(p)
+                    chosen.append(positions)
+                    left -= 1
+            if left:
+                warnings.append(
+                    f"{left} more resting pose(s) as strong as the strongest in the screen were not checked with walls and "
+                    f"infill (at most {TIED_EXTRA} extra, and only within the budget): one of them may be stronger"
+                )
             checked = check_structure(mesh, spec, shortlist, chosen, fine, log)
             printed = {key: value[0] for key, value in checked.items()}
             own = printed[tuple(own["n"])] if own is not None else None
-            rival = printed[tuple(rival["n"])] if rival is not None else None
+            # the best other resting pose by the checked figures, which may not be the one the screen put there
+            rival = min((p for p in printed.values() if p["kind"] != "tilted" and p is not own), key=lambda p: p["D"], default=None)
             keep, offered = select(own, [printed[tuple(p["n"])] for p in shortlist])
     best = offered[0][1]
 
