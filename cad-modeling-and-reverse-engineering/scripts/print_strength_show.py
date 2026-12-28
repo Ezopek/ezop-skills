@@ -725,7 +725,8 @@ def plan_film(folder, case=None, copy=None, labels=None, up=None, view=None, lan
     if len(files) == 2:
         ratio = case["files"][files[1]]["ratio"]
         words = text["equal" if 1 / ps.EQUAL <= ratio <= ps.EQUAL else "verdict"]
-        verdict = words.format(name=labels[1], v=number(ratio, 2, lang), source=text["original"]), verdict_colour(ratio)
+        colour = "#b01010" if meta["files"][files[1]]["broken"] else verdict_colour(ratio)  # never green: not a candidate
+        verdict = words.format(name=labels[1], v=number(ratio, 2, lang), source=text["original"]), colour
     return dict(
         folder=str(folder), c=c, files=files, labels=labels, lang=lang, turn=turn, camera=camera, stacked=stacked,
         breaks=breaks, last=last, exaggeration=exaggeration, travel=travel, step=step, captions=captions, verdict=verdict,

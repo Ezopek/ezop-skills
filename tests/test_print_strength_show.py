@@ -141,6 +141,7 @@ class Data(unittest.TestCase):
         words = " ".join(args[1] for args, _ in drawn["text"])
         self.assertIn(show.TEXT["en"]["no_rule"], words)
         self.assertIn("not a candidate", words)
+        self.assertEqual(show.plan_film(folder(True))["verdict"][1], show.verdict_colour(0.5))  # red, whatever the ratio
 
     @unittest.skipIf(pyvista is None, "needs pyvista, pillow and imageio-ffmpeg")
     def test_every_file_is_cut_in_the_plane_and_window_of_the_original(self):
