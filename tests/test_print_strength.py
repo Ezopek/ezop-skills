@@ -302,6 +302,7 @@ class Poses(unittest.TestCase):
         self.assertIn("Modelled as: 3 walls", report)
         self.assertIn("graded from 20% at the surface to 8% at the deepest point", report)
         self.assertIn("best other resting pose, for comparison", report)
+        self.assertIn("never named as the weak spot", report)
         self.assertNotIn("Holds about", report)
         for name in ("part-keep-as-is.stl", "weak-spots.png", "result.npz"):
             self.assertTrue((self.folder / "out" / name).is_file(), name)
@@ -340,6 +341,7 @@ class Poses(unittest.TestCase):
         report = (self.folder / "out" / "report.md").read_text()
         self.assertIn("skins not resolved", report)
         self.assertIn("load states x elements, limit 500,000", report)
+        self.assertIn("may be wrong too", report)
         self.assertNotIn("grid cells", report)
 
     def test_a_pose_no_clearly_stronger_than_the_files_does_not_cost_support(self):
@@ -431,6 +433,39 @@ class Poses(unittest.TestCase):
         with mock.patch.object(ps, "MAX_STATE_ELEMENTS", 50_000):
             code, output = run("analyse", plate(), case, self.folder, "--h", larger)
         self.assertNotIn("over budget", output)
+
+    def read(self, **case):
+        path = self.folder / "load.json"
+        path.write_text(json.dumps({**PLATE_CASE, **case}))
+        return ps.read_case(path)["material"]
+
+    def test_thicker_layers_weaken_the_default_between_layers(self):
+        at = {mm: self.read(print={"layer_mm": mm})["k"] for mm in (0.1, 0.2, 0.25, 0.3, 0.4, 0.5)}
+        self.assertEqual((at[0.1], at[0.2]), (0.5, 0.5))
+        self.assertAlmostEqual(at[0.3], 0.5 * 18.9 / 29.1)
+        self.assertAlmostEqual(at[0.25], (at[0.2] + at[0.3]) / 2)
+        self.assertEqual(at[0.5], at[0.4])
+        self.assertIn("outside the measured", self.read(print={"layer_mm": 0.5})["why"])
+        self.assertNotIn("outside", self.read(print={"layer_mm": 0.4})["why"])
+        self.assertEqual(self.read(solid=True, print={"layer_mm": 0.3})["k"], at[0.3])
+        code, output = run("analyse", plate(), {**PLATE_CASE, "solid": True, "print": {"layer_mm": 0.3}}, self.folder)
+        self.assertEqual(code, 0, output)
+        report = (self.folder / "out" / "report.md").read_text()
+        self.assertIn("= 0.32 (PLA default 0.50 x 0.65 for 0.3 mm layers", report)
+        self.assertIn("Load time is not modelled", report)
+
+    def test_own_x_and_z_are_not_scaled_by_layer_height(self):
+        own = {"type": "PLA", "X_MPa": 55, "Z_MPa": 30}
+        self.assertEqual(self.read(material=own, print={"layer_mm": 0.3})["k"], 30 / 55)
+
+    def test_fewest_supports_is_offered_only_when_it_saves_support(self):
+        def pose(d, support):
+            return dict(n=np.array([1.0, 0, 0]), kind="face", D=d, support=support)
+
+        own = dict(pose(3.0, 20.0), kind="file")
+        for twin, labels in ((pose(1.000001, 1.999999), []), (pose(1.01, 1.6), []), (pose(1.3, 1.0), ["fewest supports"])):
+            offered = ps.select(own, [own, pose(1.0, 2.0), twin])[1]
+            self.assertEqual([label for label, _ in offered], ["strongest", *labels], (twin["D"], twin["support"]))
 
     def test_a_painted_3mf_is_refused(self):
         plain = self.folder / "plain.3mf"

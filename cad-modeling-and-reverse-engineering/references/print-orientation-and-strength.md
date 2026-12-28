@@ -2,7 +2,7 @@
 
 `scripts/print_strength.py` (solver in `scripts/print_strength_fem.py`) answers, for one part under one load: which build pose is stronger, where the layers would part, and gives an STL already turned to that pose. It also measures changed copies of the part against it: still usable, how much stronger, how much plastic. "Keep the pose you have" is a normal answer.
 
-It is a linear, isotropic, static model with ideal clamps that counts walls, top and bottom layers and infill. Use it to **compare** poses or variants of one part and to locate weak spots. It does not model infill patterns, the weakness between neighbouring lines, contact, impact, fatigue or creep, and it does not promise a breaking load.
+It is a linear, isotropic, static model with ideal clamps that counts walls, top and bottom layers and infill, with layer height lowering the default strength between layers. Use it to **compare** poses or variants of one part and to locate weak spots. It does not model infill patterns, the weakness between neighbouring lines, contact, impact, fatigue or creep, and it does not promise a breaking load.
 
 ## Run
 
@@ -39,7 +39,7 @@ Output goes to `<part>-strength/` (`<part>-compare/` for `compare`) beside the p
 
 - Two figures per pose. **Times weaker, solid screen**: every candidate pose, as solid plastic. **Times weaker, with walls and infill**: only the listed poses, each voxelised in its own print frame. The choice, the STLs and the weak spots follow the second; act on it.
 - Poses within 1.15 count as equal: on a generated flanged hub the score moved by up to 5 % between voxel size h and h/2, and on a thin-walled real part a pose ratio moved by about 16 % between a too coarse and an adequate grid, slightly outside this band.
-- Offered, from the file's pose and the resting faces: the strongest, the one with the fewest supports, and one in between when it keeps most of both. **Keep as is** means the file's pose is within the equal band of the pose that would otherwise be advised and needs no more support: a gain inside the band never buys support. The two bands can stack, so the lowest demand among the poses can be up to about 1.32 times lower than that of keep as is; the verdict then names that pose and its support.
+- Offered, from the file's pose and the resting faces: the strongest, the one with the fewest supports (only when it saves more than 0.5 cm³ of support), and one in between when it keeps most of both. **Keep as is** means the file's pose is within the equal band of the pose that would otherwise be advised and needs no more support: a gain inside the band never buys support. The two bands can stack, so the lowest demand among the poses can be up to about 1.32 times lower than that of keep as is; the verdict then names that pose and its support.
 - A **tilted** pose never leads (unless no resting pose fits the bed). One clearly stronger than every resting pose is an extra row, `stronger if tilted`, with its STL and a sentence in the verdict. It has no face on the bed, needs feet or fins (`design-and-fit-gates.md`, section 1.1) and often much support, and its lead rests on a single peak that another way of measuring can erase. Consider it only if the corner cannot be reinforced.
 - The figures choose between poses and variants; they do not promise a load.
 - The score is the single worst point, so it follows stress concentrations. A sharp inside corner raises it; that is where printed parts start to split, but read the picture to see how local it is.
@@ -71,7 +71,7 @@ What `compare` does:
 - Each voxel gets the share of it lying within the wall or skin depth, and stiffness `share + (1 - share) × infill^1.5`. Graded infill runs linearly with the distance to the nearest surface, top and bottom included, from `infill` there to `infill_interior` at the deepest point of the part. That is OrcaSlicer's Adaptive density with a linear gradient in its distance modes (Gyroid and TPMS patterns); its Lobes mode, which grades every part behind a narrower neck towards its own center, is only approximated. A thick boss anywhere sets the deepest point for the whole part, in the slicer too. The exponent is an **assumption** (no measurement behind it); the tests check that exponents 1 and 2 rank two variants the same way, not that the values are right.
 - Only voxels that are at least half wall or skin are fitted and scored: a fit across a soft core reads stress wrong.
 - Of the load positions of the screen, only the worst (at most three, within 90 % of the worst) are solved again.
-- Skins need voxels of at most half their thickness (0.4 mm for four 0.2 mm layers). When the budget does not allow that, the report says so: the figures with structure then come from the screen's coarser voxels and are approximate.
+- Skins need voxels of at most half their thickness (0.4 mm for four 0.2 mm layers). When the budget does not allow that, the report says so: the figures with structure then come from the screen's coarser voxels and are approximate, and the kind of a weak spot (between layers or within) may be wrong too.
 - Slicers often fill narrow gaps solid, so thin features are closer to solid than modelled. Extra walls around slots or holes stiffen a part but also add plastic: judge a saving by sliced grams, not by removed volume.
 
 ## Method and budget
@@ -116,6 +116,21 @@ Hobby test rigs, few samples, other brands and printers: use for direction, not 
 
 No usable value was found for TPU, carbon-filled PLA or PETG, or standing nylon.
 
+### Layer height
+
+The default Z/X is taken to hold at 0.2 mm layers and is multiplied by a factor for `print.layer_mm` (also with `"solid": true`). Own `X_MPa` and `Z_MPa` are **not** scaled: they are taken as measured at your own layer height. The factor comes from the standing hooks in [CNC Kitchen's layer height test](https://www.cnckitchen.com/blog/the-influence-of-layer-height-on-the-strength-of-fdm-3d-prints), kg read off its bar chart:
+
+| Layer height, mm | 0.05 | 0.1 | 0.15 | 0.2 | 0.3 | 0.4 |
+|---|---|---|---|---|---|---|
+| Measured, kg | 31.8 | 31.0 | 33.4 | 29.1 | 18.9 | 5.2 |
+| Factor used | 1 | 1 | 1 | 1 | 0.65 | 0.18 |
+
+Between points it is interpolated; outside 0.05-0.4 mm the end value is used and the report says so. No gain is counted below 0.2 mm: the error bars there overlap. Limits: one PLA, one 0.4 mm nozzle, one test rig; using it for other filaments is an assumption. The page suggests layer height over nozzle diameter as the general measure, but the tool is not told the nozzle, so it goes by plain layer height. Hooks printed lying also lost strength at 0.3 and 0.4 mm, with no figures on the page, so X is left alone and the drop in Z/X is probably somewhat overstated.
+
+### Load time
+
+Not modelled: every figure is for a short load. In [a test of moulded amorphous PLA](https://pmc.ncbi.nlm.nih.gov/articles/PMC2805790/) in compression at 23 °C, about two thirds of the short-term strength failed it after roughly two to three hours; the authors' fitted line, beyond the measured points, puts half at a little more than a day and a quarter at about three months. These are not printed layer bonds. For printed PETG no time to rupture was found, only that it [keeps creeping](https://pmc.ncbi.nlm.nih.gov/articles/PMC12349189/) at half its strength (the creep strain doubled from 5 to 20 hours). Give a load that hangs a clear margin.
+
 ## Strengthening fixes
 
 The report names the kind of each weak spot. Change a named sibling, never the source, keep mating surfaces untouched, and measure it with `compare` (above).
@@ -133,7 +148,7 @@ Measured process tips:
 |---|---|---|---|
 | Lines up to about 150 % of nozzle width | PLA hooks: 2 walls at 100 % 20 kg, 4 walls at 100 % 33 kg, 2 walls at 200 % 39 kg; layer adhesion peaks near 150 % | overhang artefacts from about 160 %; needs hotend flow | [extrusion width](https://www.cnckitchen.com/blog/the-effect-of-extrusion-width-on-strength-and-quality-of-3d-prints) |
 | Print hot enough | between layers, PLA: 190 °C 20 MPa, 200 37, 210 39, 230 40, 250 37, 270 32; PETG: 200 18, 215 22, 230 30, 245 32, 260 24 | stringing; other printer and filament | [temperature](https://www.cnckitchen.com/blog/the-influence-of-extrusion-temperature-on-layer-adhesion) |
-| Layer height at most half the nozzle | 0.4 mm nozzle, standing hooks: 0.15 best, 0.3 about half of it, 0.4 almost nothing | thinner than that adds time, not strength | [layer height](https://www.cnckitchen.com/blog/the-influence-of-layer-height-on-the-strength-of-fdm-3d-prints) |
+| Layer height at most half the nozzle | 0.4 mm nozzle, standing hooks: 0.3 about 0.65 of 0.2, 0.4 under a fifth (table above) | thinner than that adds time, not strength | [layer height](https://www.cnckitchen.com/blog/the-influence-of-layer-height-on-the-strength-of-fdm-3d-prints) |
 | Staggered ("brick") walls | layer adhesion PLA +14 %, PETG about +10 % at 0.25 mm layers | not significant at 0.2 and 0.3 mm | [brick layers](https://www.cnckitchen.com/blog/brick-layers-make-3d-prints-stronger) |
 | Oven annealing of PLA | tensile +7.5 %, standing hooks unchanged | up to 10 % size change; does not help layer adhesion, do not use for that | [annealing](https://www.cnckitchen.com/blog/better-performing-3d-prints-with-annealing-but-part-1-pla) |
 | PETG annealed in plaster | standing hooks 36 to 100 kg | hard to remove; PLA lost over 30 % | [plaster](https://www.cnckitchen.com/blog/annealing-3d-prints-in-plaster) |

@@ -45,6 +45,11 @@ THIRD_ELEMENTS = 150_000  # wall / 3 only while it stays this small (minutes mat
 OVERHANG = np.sin(np.radians(50))
 # Strength between layers / within layers, per filament type: published hobby tests, sources in the reference.
 Z_OVER_X = {"PLA": 0.5, "PLA+": 0.55, "PETG": 0.5, "ABS": 0.4, "ABS-chamber": 0.7, "PC": 0.5, "ASA": 0.3}
+# What thicker layers leave of it: standing PLA test hooks, 0.4 mm nozzle, kg over kg at 0.2 mm (source in the reference).
+# Thinner than 0.2 mm counts as 1: the small gains measured there are within the scatter.
+LAYER_MM, LAYER_Z = (0.2, 0.3, 0.4), (1.0, 18.9 / 29.1, 5.2 / 29.1)
+LAYER_MEASURED = (0.05, 0.4)
+UNSCORED = "Only voxels at least half wall or skin are scored, so infill and the shell over it are never named as the weak spot."
 # How the part is printed; the load case's "print" overrides, "solid": true switches the structure off.
 PRINT = {
     "walls": 3, "line_mm": 0.42, "top_layers": 4, "bottom_layers": 4, "layer_mm": 0.2,
@@ -100,11 +105,24 @@ def read_material(given):
         x, z = given.get("X_MPa", 0), given.get("Z_MPa", 0)
         if not (x > 0 and z > 0):
             raise Refused("own material values need both X_MPa and Z_MPa, positive")
-        return {"name": given.get("type", "own values"), "k": z / x, "X_MPa": x}
+        why = "your own X and Z, taken as measured at your layer height"
+        return {"name": given.get("type", "own values"), "k": z / x, "X_MPa": x, "why": why}
     kind = given.get("type", "PLA")
     if kind not in Z_OVER_X:
         raise Refused(f"no default for filament type {kind!r}: use one of {', '.join(Z_OVER_X)}, or give X_MPa and Z_MPa")
-    return {"name": kind, "k": Z_OVER_X[kind], "X_MPa": None}
+    return {"name": kind, "k": Z_OVER_X[kind], "X_MPa": None, "why": f"{kind} default"}
+
+
+def for_layer_height(material, layer_mm):
+    """Scale a filament type's default Z/X to the layer height; the user's own X and Z stay as measured."""
+    if material["X_MPa"] is not None:
+        return material
+    factor = float(np.interp(layer_mm, LAYER_MM, LAYER_Z))
+    why = f"{material['why']} {material['k']:.2f} x {factor:.2f} for {layer_mm:g} mm layers, measured on PLA"
+    low, high = LAYER_MEASURED
+    if not low <= layer_mm <= high:
+        why += f"; outside the measured {low:g}-{high:g} mm, so the value at the nearer end"
+    return {**material, "k": material["k"] * factor, "why": why}
 
 
 def read_print(spec):
@@ -125,8 +143,9 @@ def read_print(spec):
 def read_case(path):
     spec = json.loads(Path(path).read_text(encoding="utf8"))
     try:
-        spec["material"] = read_material(spec.get("material", {}))
+        layer_mm = spec.get("print", {}).get("layer_mm", PRINT["layer_mm"])  # solid plastic has layers too
         spec["print"] = read_print(spec)
+        spec["material"] = for_layer_height(read_material(spec.get("material", {})), layer_mm)
         regions = [*spec["fixed"], *spec.get("keep", []), *spec.get("keep_out", [])]
         for case in spec["cases"]:
             case["name"]
@@ -547,7 +566,7 @@ def select(own, pool):
             offered.append(("fewest supports", fewest))
         return keep, offered + extra
     offered = [("strongest resting" if extra else "strongest", strongest)]
-    if fewest is not strongest:
+    if strongest["support"] - fewest["support"] > 0.5:  # a mirror twin of the strongest saves nothing
         offered.append(("fewest supports", fewest))
         span_d, span_s = fewest["D"] - strongest["D"], strongest["support"] - fewest["support"]
         if span_d > 0 and span_s > 0:
@@ -613,7 +632,8 @@ def structure_h(parts, spec, chosen, h):
     if wanted < h and not over_budget(parts, states, h):
         return h, (
             f"skins not resolved: that needs voxels of {wanted:.2g} mm ({over_budget(parts, states, wanted)}), "
-            f"so the figures with structure use {h:.3g} mm and are only approximate"
+            f"so the figures with structure use {h:.3g} mm and are only approximate, "
+            "and the kind of a weak spot (between layers or within) may be wrong too"
         )
     return None, f"walls and infill were not checked: at {h:.2g} mm voxels a turned part needs {over_budget(parts, states, h)}; all figures are for solid plastic"
 
@@ -877,18 +897,23 @@ def report_text(name, spec, verdict, notes, rows, names, spots):
         )
     else:
         lines.append("No breaking load is given: that needs your own measured X_MPa and Z_MPa in the load case.")
+    lines.append(
+        "Load time is not modelled: moulded PLA held at two thirds of its short-term strength failed within hours (compression test), "
+        "so a load that hangs needs a clear margin."
+    )
     if structure:
         lines.append(
             "All candidate poses were screened as solid plastic; the poses listed here were solved again with their own "
             "walls, skins and infill at the worst load positions of that screen. The choice, the STLs and the weak spots "
             "follow the figures with walls and infill."
         )
+        lines.append(UNSCORED)
     lines += [
         f"Poses within {EQUAL} of each other count as equally strong. Support figures compare poses; they are not the slicer's number.",
         "",
         f"- Use: {spec.get('use', 'not stated')}",
         f"- Modelled as: {print_text(structure)}",
-        f"- Material: {material['name']}, strength between layers / within layers = {material['k']:.2f}",
+        f"- Material: {material['name']}, strength between layers / within layers = {material['k']:.2f} ({material['why']})",
         *notes,
     ]
     for label, p in rows:
@@ -1228,6 +1253,7 @@ def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
             f"- Load around an axis, {case_name!r}, {name}: {m}-fold symmetry used"
             for name, r in zip(names, results) for case_name, m in r["symmetry"]
         ),
+        *([f"- {UNSCORED}"] if fine else []),
         *(f"- **Warning: {w}.**" for w in warnings),
     ]
     (out / "compare.md").write_text(compare_text(names, spec, rows, results, notes, density), encoding="utf8")
@@ -1291,7 +1317,7 @@ def compare_text(names, spec, rows, results, notes, density):
         "so material added there is neither clamped nor loaded.",
         "",
         f"- Use: {spec.get('use', 'not stated')}",
-        f"- Material: {spec['material']['name']}, strength between layers / within layers = {spec['material']['k']:.2f}",
+        f"- Material: {spec['material']['name']}, strength between layers / within layers = {spec['material']['k']:.2f} ({spec['material']['why']})",
         *notes,
     ]
     for name, result in zip(names, results):
