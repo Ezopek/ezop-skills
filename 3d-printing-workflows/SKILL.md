@@ -57,6 +57,15 @@ These stay in force for every task; case detail lives in the references.
 
 `scripts/analyze_orca_seam_gcode.py` and `scripts/analyze_orca_sparse_scrape.py` are standard-library, read-only G-code analysers paired with their references. Read the source and `--help` before use, and qualify the actual input and output for the task. They expect OrcaSlicer-style comments (`;TYPE:`, `;Z:`, `;LAYER_CHANGE`). Both require absolute XY positioning (`G90` or the default) and relative extrusion declared with `M83` before any E word; they refuse XYZ motion under `G91`, extrusion under `M82` or before `M83`, and unsupported non-extruding arcs. The sparse analyser also stops with NOT DONE for an input beyond its fixed per-invocation work budget. See `references/orca-audit-tooling.md` for the exact supported scope and its limits.
 
+## Keep this skill alive
+
+Bring back what is learned while using it: something reusable that was shown to work, a measurement, or a case where the text here proved wrong or missing. Not a one-off setting, and not an untested tip, which stays a candidate.
+
+- Finish the user's task first. Then propose the change to whoever maintains the skill, through its repository, with an independent review.
+- Hand over what was done, the evidence (print, measurement, slice or calculation), its conditions and limits, which section changes, and whether it is tested or a candidate.
+- Never edit an installed copy: the next install overwrites it and nobody has reviewed it.
+- No private names, hosts or customer data. Replace or shorten existing text rather than only appending.
+
 ## Provenance and limits
 
 Most detailed references record dated sessions on specific hardware, firmware and slicer versions. They are starting hypotheses, not live authority: re-check the current printer state, firmware and slicer version, and prefer fresh primary documentation when a version-sensitive detail matters.

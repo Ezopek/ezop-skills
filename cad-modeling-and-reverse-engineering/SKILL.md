@@ -1,7 +1,7 @@
 ---
 name: cad-modeling-and-reverse-engineering
 description: "Use when designing, analysing, editing or reverse-engineering 3D-printable geometry: CAD source, STEP, STL or project 3MF (including painted or multi-part files), measuring a physical part or scan, or checking fit, clearance and retention. Covers geometry only, not slicer settings or printer operation."
-compatibility: "Client-neutral guidance. The two paint scripts need Python 3 (standard library only); the print-strength helper needs `uv` or the packages named in its header. Optional tools named in references: CadQuery, OpenSCAD, FreeCAD, ScanRuler, a slicer command line. None is mandatory."
+compatibility: "Client-neutral guidance. The two paint scripts need Python 3 (standard library only); the print-strength helpers need `uv` or the packages named in their headers. Optional tools named in references: CadQuery, OpenSCAD, FreeCAD, ScanRuler, a slicer command line. None is mandatory."
 metadata:
   scope: "geometry, 3MF project integrity, fit"
   companion: "3d-printing-workflows (slicer, material, printer), optional"
@@ -24,6 +24,7 @@ Slicer settings, materials, supports, calibration and printer operation belong t
 | Printable design, tolerance, export and readback gates | `references/design-and-fit-gates.md` |
 | Holder, insert, cradle, clip: clearance and retention | `references/fit-clearance-and-retention.md` |
 | Which way to print a functional part, where its layers would part, an STL turned to that pose; whether a chamfer, rib, holes or thinner sections make it stronger or cheaper | `references/print-orientation-and-strength.md` |
+| A before/after picture or a short film that shows a user where a part gives way and how much a change helps | `references/print-orientation-and-strength.md`, Pictures and film |
 | Measure and rebuild a part from a sample (caps, threads, gears) | `references/physical-reverse-engineering.md` |
 | Physical part or scan, or analysing or adapting an existing mesh, with a live ScanRuler session | `references/scanruler-workflow.md` |
 | Logo or artwork to geometry | `references/logo-artwork-to-geometry.md` |
@@ -62,6 +63,15 @@ Slicer settings, materials, supports, calibration and printer operation belong t
 
 `scripts/apply_reviewed_paint_cleanup.py` and `scripts/verify_3mf_paint_cleanup.py` apply and independently verify a reviewed set of whole-face paint relabels on a 3MF sibling (standard library only, tested on synthetic files). Read the source and `--help`, and confirm the file layout matches before use; see `references/paint-label-repair.md` for the supported case and limits.
 
-`scripts/print_strength.py` (solver: `scripts/print_strength_fem.py`) compares build poses of a part under a stated load, counting walls, top and bottom layers and infill, exports the turned STL, and compares changed copies of a part with it; it needs numpy, scipy, trimesh and others that `uv run` installs from its header, checks its grid size before allocating, and is tested on generated geometry. Read `references/print-orientation-and-strength.md` before use.
+`scripts/print_strength.py` (solver: `scripts/print_strength_fem.py`) compares build poses of a part under a stated load, counting walls, top and bottom layers and infill, exports the turned STL, and compares changed copies of a part with it; it needs numpy, scipy, trimesh and others that `uv run` installs from its header, checks its grid size before allocating, and is tested on generated geometry. Read `references/print-orientation-and-strength.md` before use. `scripts/print_strength_show.py` draws a finished comparison, without solving anything: a before/after picture, or a film of the load growing until the part gives way (it also needs pyvista, pillow and imageio-ffmpeg).
 
 Nothing else is scripted: other procedures describe what to compute, not code to run blindly.
+
+## Keep this skill alive
+
+Bring back what is learned while using it: something reusable that was shown to work, a measurement, or a case where the text here proved wrong or missing. Not a one-off setting, and not an untested tip, which stays a candidate.
+
+- Finish the user's task first. Then propose the change to whoever maintains the skill, through its repository, with an independent review.
+- Hand over what was done, the evidence (print, measurement, slice or calculation), its conditions and limits, which section changes, and whether it is tested or a candidate.
+- Never edit an installed copy: the next install overwrites it and nobody has reviewed it.
+- No private names, hosts or customer data. Replace or shorten existing text rather than only appending.

@@ -1,6 +1,6 @@
 # Print orientation and strength
 
-`scripts/print_strength.py` (solver in `scripts/print_strength_fem.py`) answers, for one part under one load: which build pose is stronger, where the layers would part, and gives an STL already turned to that pose. It also measures changed copies of the part against it: still usable, how much stronger, how much plastic. "Keep the pose you have" is a normal answer.
+`scripts/print_strength.py` (solver in `scripts/print_strength_fem.py`) answers, for one part under one load: which build pose is stronger, where the layers would part, and gives an STL already turned to that pose. It also measures changed copies of the part against it: still usable, how much stronger, how much plastic. `scripts/print_strength_show.py` turns such a comparison into a picture and a film. "Keep the pose you have" is a normal answer.
 
 It is a linear, isotropic, static model with ideal clamps that counts walls, top and bottom layers and infill, with layer height lowering the default strength between layers. Use it to **compare** poses or variants of one part and to locate weak spots. It does not model infill patterns, the weakness between neighbouring lines, contact, impact, fatigue or creep, and it does not promise a breaking load.
 
@@ -10,7 +10,7 @@ It is a linear, isotropic, static model with ideal clamps that counts walls, top
 2. `uv run scripts/print_strength.py mark part.stl load.json` draws held zones blue and loaded zones red with arrows (`mark.png`). The user confirms the picture, not the JSON.
 3. `uv run scripts/print_strength.py analyse part.stl load.json` writes `report.md`, `weak-spots.png`, `result.npz` (grid, unit-load displacements and stresses, scored poses) and one STL per offered pose.
 4. Open the chosen STL in the slicer and check the pose and the layer preview.
-5. For changed copies (chamfer, rib, holes, thinner sections): `uv run scripts/print_strength.py compare part.stl load.json copy1.stl copy2.stl` writes `<part>-compare/compare.md` and, beside it, `compare.png` (see Reinforcing and slimming).
+5. For changed copies (chamfer, rib, holes, thinner sections): `uv run scripts/print_strength.py compare part.stl load.json copy1.stl copy2.stl` writes `<part>-compare/compare.md` and, beside it, `compare.png` and `compare.npz` (see Reinforcing and slimming). With no copy it measures the part alone, so that a single part can be pictured and filmed.
 
 Output goes to `<part>-strength/` (`<part>-compare/` for `compare`) beside the part, or `-o DIR`; the source is never written. `uv` reads the dependencies from the script header. Input is an STL or a single-object, unpainted 3MF in millimetres, closed and solid; a painted or multi-object 3MF is refused.
 
@@ -64,6 +64,40 @@ What `compare` does:
 - Clamps, loads and the zones left out around them are the part's own in every file: added material is neither clamped nor loaded, so added material cannot win by moving them. A change to a held or loaded surface is outside what this compares.
 - Refused: a copy that is not watertight, is more than one body, or keeps under 90 % of the voxel nodes of a clamp or load region (a voxel-scale check).
 - Grams are a data-sheet density (PLA 1.24, PETG 1.27, ABS 1.04, ASA 1.07, PC 1.2 g/cm³, own materials 1.24) times volume times the printed share from walls, skins and infill. They are an estimate, not sliced grams.
+
+## Pictures and film
+
+Both read finished `compare` folders (`compare.npz`) and solve nothing, so run `compare` first.
+
+```
+uv run scripts/print_strength_show.py picture DIR [DIR...] [--grams A B] [--minutes A B] [--labels A B] [--lang en|pl]
+uv run scripts/print_strength_show.py film DIR [--case NAME] [--copy NAME] [--labels A B] [--up X Y Z] [--view ELEV AZIM] [--jobs 4] [--lang en|pl]
+```
+
+- `picture` writes `before-after.png` into the first folder: the parts with their held and loaded zones and weakest place, one vertical cut through the original's weak spot, grams, and one group of bars per folder and load case. A folder holds one way of holding a part, so two ways are two folders; folders whose part files differ (by hash) are refused. `--grams` and `--minutes` take one sliced value per file, the original first; without them the grams are the estimate and are labelled so.
+- `film` writes `film.mp4` (10 s) for the original and at most one copy (`--copy` chooses when there are more) under one case (`--case`; default the one that governs the original). `--up` gives the source direction that points up where the part is used (default: as printed). Names and captions come from the files, the load case and `--lang`; write case names in the language of the viewer.
+- Both need pyvista with off-screen rendering; on a machine without a display this needs a VTK build or system library that can render off-screen.
+
+Numbers, and what they need:
+
+| Load case gives | Shown |
+|---|---|
+| `X_MPa` and `Z_MPa`, one load in the case | kilograms |
+| `X_MPa` and `Z_MPa`, several loads in the case | multiples of the stated load |
+| neither | only "holds N times what the original holds"; load bar and colours are scaled to the original's break. A single part gets no number at all |
+
+What is computed and what is drawn:
+
+- Computed: the deformation (drawn enlarged, the factor is in the frame; without own `X_MPa` and `Z_MPa` the real movement at the break is unknown and the frame says it is not to scale), the colours, the weak place and the load at which it is reached. One load state is filmed, the one worst for the original, and every file is shown under that same state on one load clock and one colour scale. A copy whose own worst state is another one gets a caption with that figure; the bars and ratios always use each file's own worst, as the comparison report does. With `around` loads the extra solve covers only the original's worst position, so a copy's own worst position may be missed in cases the fine pass did not cover; the comparison report (compare.md) stays the authority for ratios.
+- Drawn: print layer lines at `print.layer_mm` (every n-th where they would merge, and the caption says so), arrows for the loads, and the parting. A part is drawn coming apart only when the weak spot is a layer pull, a level cut there leaves exactly two bodies, one with the whole clamp zone and one with the whole load zone, and the net force does not push the loaded half into the held one. The loaded half then moves along the force. There is no gravity, swinging or invented crack; otherwise the film stops at that load and marks the place.
+- The cut shows walls and skins against infill as a shade of its density, not as a pattern, and is one vertical plane along the line from clamp to load. Where the weak spot sits in a side wall the plane is moved inward past it, and the caption says by how much.
+- Grey is not scored. The load is short and the figures are those of the simulation: everything under Reading the result and Load time holds for the pictures too.
+
+## Print test
+
+One comparison has been printed and broken: standing PLA brackets, 0.2 mm layers, screwed down, weight added over about a minute. Four plain ones broke at 1650, 1772, 1840 and 1920 g, three with a 3 x 6 mm chamfer at the inside corner at 2469, 2588 and 2727 g. Predicted 1.7 and 2.9 kg, a ratio of 1.69; measured medians 1.81 and 2.59 kg, a ratio of 1.43. All seven, and two more that were knocked, broke at the predicted place. One shape and one filament; the plain and chamfered pieces came partly from different plates.
+
+So a predicted gain below about 1.2 from softening a corner is unproven even when `compare` says "stronger", and a larger one is probably overstated. The equal band stays 1.15: it is the sensitivity to the grid, not to this.
 
 ## Print structure
 

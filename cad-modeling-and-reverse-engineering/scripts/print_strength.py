@@ -7,7 +7,8 @@
 
     uv run print_strength.py mark PART LOAD.json      picture of the fixed and loaded zones, to confirm the load case
     uv run print_strength.py analyse PART LOAD.json   report.md, weak-spots.png, result.npz, one STL per offered pose
-    uv run print_strength.py compare PART LOAD.json COPY...   compare.md, compare.png: changed copies against the part
+    uv run print_strength.py compare PART LOAD.json [COPY...]   compare.md, compare.png, compare.npz: changed copies
+                                                               against the part (print_strength_show.py draws them)
 
 Linear and isotropic, with walls, top and bottom layers and infill: it compares poses and finds weak spots; it does not
 guarantee a breaking load.
@@ -21,6 +22,7 @@ for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
 sys.dont_write_bytecode = True
 
 import argparse
+import hashlib
 import itertools
 import json
 import time
@@ -316,9 +318,10 @@ class Solution:
         turned = mesh.copy()
         turned.apply_transform(pose)
         grid, lo = fem.voxelise(turned, h, origin)
-        softness = None
+        softness, self.density = None, None
         if structure:
             share, infill = print_field(grid, h, structure)
+            self.density = share + (1 - share) * infill  # plastic per volume of each voxel
             softness = np.maximum(share + (1 - share) * infill ** structure["infill_exponent"], 1e-3)
         held = fixed_test(spec, tolerance)
         known = None if base is None else lattice(base, origin, h)
@@ -334,7 +337,7 @@ class Solution:
         self.centres = trimesh.transform_points(centres, source)
         solid = share[tuple(model.el.T)] >= 0.5 if structure else np.ones(len(model.el), bool)
         self.core_share = 1 - (share[tuple(model.el.T)].mean() if structure else 1)
-        self.printed = (share + (1 - share) * infill)[tuple(model.el.T)].mean() if structure else 1.0  # plastic per volume
+        self.printed = self.density[tuple(model.el.T)].mean() if structure else 1.0  # plastic per volume
         log(f"h {h:.3g} mm, {len(model.el):,} elements, {int(model.fixed.sum()):,} held nodes")
         window = fem.Window(model.el, h, WINDOW_MM, solid)
         reference = model.nodes if base is None else base  # where the zones that are not scored lie
@@ -345,15 +348,17 @@ class Solution:
         usable = on_source(model.nodes) & ~model.fixed
         self.blocks, self.arrays = [], {}  # arrays: unit displacements and stresses for result.npz
         self.positions = []  # per block: (case index, load position)
+        self.zones = []  # per block: the loaded nodes of each load
         for p, (c, position, turns) in enumerate(plan):
             case = spec["cases"][c]
-            unit, loaded = [], np.zeros(len(reference), bool)
+            unit, loaded, zones = [], np.zeros(len(reference), bool), []
             for i, load in enumerate(case["loads"]):
                 home = trimesh.transform_points(nodes_source, np.linalg.inv(position))
                 nodes = inside(load["region"], home, tolerance) & usable
                 if nodes.sum() <= 3:
                     raise Refused(f"{case['name']}: a load region selects {int(nodes.sum())} free voxel nodes; enlarge it")
                 loaded |= inside(load["region"], trimesh.transform_points(reference_source, np.linalg.inv(position)), tolerance) & ~reference_held
+                zones.append(nodes)
                 base = np.eye(3) if load["set"] == "any" else [np.array(load["direction"], float) / np.linalg.norm(load["direction"])]
                 fits = []
                 for j, direction in enumerate(base):
@@ -370,6 +375,7 @@ class Solution:
                 raise Refused(f"{case['name']}: nothing is left to score outside the fixed and loaded zones")
             self.blocks.append((case, [t[:3, :3] for t in turns], unit, scored))
             self.positions.append((c, position, turns))
+            self.zones.append(zones)
 
     def states(self):
         """Yield (block index, turns, scored, corner stresses (scored, 8, 6)) for every load state."""
@@ -641,12 +647,15 @@ def structure_h(parts, spec, chosen, h):
 # ---------------------------------------------------------------- weak spots
 
 
-def voxel_demand(solution, n):
-    """Per voxel for build direction n: the governing demand with its pull, shear, in-layer tension and block."""
+def voxel_demand(solution, n, states=None):
+    """Per voxel for build direction n: the governing demand with its pull, shear, in-layer tension and block.
+
+    `states` limits it to these, as `solution.states()` yields them.
+    """
     k = solution.spec["material"]["k"]
     value, layer, pull, shear, within, bulk = np.zeros((6, len(solution.model.el)))
     block = np.zeros(len(solution.model.el), int)
-    for b, turns, scored, corners in solution.states():
+    for b, turns, scored, corners in states or solution.states():
         t = tensor(corners)  # (voxels, 8, 3, 3)
         turned = np.array([r.T @ n for r in turns], np.float32).T
         pulls, shears, withins, total = (a.reshape(len(t), 8, -1) for a in demand(t.reshape(-1, 3, 3), turned, k))
@@ -709,6 +718,96 @@ def weak_spots(solution, field, most=3):
             kind, stress = "corner" if tree and tree.query(where)[0] <= WINDOW_MM else "wall", np.hypot(pull, shear)
         spots.append(dict(at=where, demand=field["value"][i], stress=stress, within=within, kind=kind, case=case["name"]))
     return spots
+
+
+# ---------------------------------------------------------------- single states, for print_strength_show.py
+
+
+def weighted_states(solution):
+    """solution.states() with the weights of each load: (block, turns, scored, corner stresses, weights)."""
+    states = solution.states()
+    for case, *_ in solution.blocks:
+        for weights in itertools.product(*[combos(load) for load in case["loads"]]):
+            yield (*next(states), weights)
+
+
+def worst_states(solution, n):
+    """{case index: (demand, rotation of the load, weights)}: the worst single state of each case."""
+    k = solution.spec["material"]["k"]
+    worst = {}
+    for b, turns, _, corners, weights in weighted_states(solution):
+        c, position, spins = solution.positions[b]
+        t = tensor(corners.reshape(-1, 6))
+        layers = demand(t, np.array([r.T @ n for r in turns], np.float32).T, k)[3].max(0)
+        tension = np.linalg.eigvalsh(t)[:, -1].max()
+        for spin, value in zip(spins, layers):
+            score = (max(float(value), float(tension)), float(value))
+            if c not in worst or score > worst[c][0]:
+                worst[c] = (score, spin @ position, weights)
+    return {c: (score[0], rotation, weights) for c, (score, rotation, weights) in worst.items()}
+
+
+def state_data(solution, n, c, rotation, weights, pose, turned):
+    """One load state in the print frame (`pose`, source to print), or None if its load position was not solved.
+
+    `turned`: the solution was solved in the print frame, not in the source frame. Displacement and demand are those
+    under the stated loads.
+    """
+    for b, turns, scored, corners, found in weighted_states(solution):
+        case_index, position, spins = solution.positions[b]
+        if case_index != c or not all(np.array_equal(a, w) for a, w in zip(found, weights)):
+            continue
+        for turn_matrix, spin in zip(turns, spins):
+            if not np.allclose(spin @ position, rotation, atol=1e-6):
+                continue
+            field = voxel_demand(solution, n, [(b, [turn_matrix], scored, corners)])
+            spot = weak_spots(solution, field, most=1)[0]
+            place = pose @ spin  # a symmetry turn carries the solved fields to the load position
+            u = sum(w * solution.arrays[f"u_{b}_{i}_{j}"] for i, weight in enumerate(weights) for j, w in enumerate(weight))
+            nodes = solution.model.nodes
+            forces = [
+                weight if load["set"] == "any" else weight[0] * np.array(load["direction"], float) / np.linalg.norm(load["direction"])
+                for load, weight in zip(solution.spec["cases"][c]["loads"], weights)
+            ]
+            return dict(
+                D=float(field["value"].max()), kind=spot["kind"], spot=trimesh.transform_points([spot["at"]], place)[0],
+                nodes=(nodes if turned else trimesh.transform_points(nodes, place)).astype(np.float32),
+                u=(u if turned else u @ place[:3, :3].T).astype(np.float32),
+                held=np.flatnonzero(solution.model.fixed),
+                loaded=[np.flatnonzero(zone) for zone in solution.zones[b]],
+                forces=np.array(forces) @ (pose @ rotation)[:3, :3].T,
+                centres=trimesh.transform_points(solution.centres, place).astype(np.float32),
+                value=field["value"].astype(np.float32),
+            )
+    return None
+
+
+def film_data(i, solution, extra, n, cases, shared, pose, turned):
+    """Per case: the state that is worst for the source, as file i carries it, and the demand of the file's own worst.
+
+    `shared` {case index: (demand, rotation, weights)} is filled by the source (i = 0); a case already in it names the
+    load position to solve when the source's solution has none. `extra(c, rotation)` solves that one position.
+    """
+    own, solved = worst_states(solution, n), {}
+
+    def one_position(c):  # solved at most once per case
+        if c not in solved:
+            solved[c] = extra(c, shared[c][1])
+        return solved[c]
+
+    data = []
+    for c in range(cases):
+        if i == 0:
+            shared[c] = own[c] if c in own else worst_states(one_position(c), n)[c]
+        _, rotation, weights = shared[c]
+        state = state_data(solution, n, c, rotation, weights, pose, turned)
+        state = state or state_data(one_position(c), n, c, rotation, weights, pose, turned)
+        # every state the file was solved for counts, both signs of the extra position included, not only the filmed one
+        found = [own[c][0]] if c in own else []
+        found += [worst_states(solved[c], n)[c][0]] if c in solved else []
+        state["own"] = max([state["D"], *found])
+        data.append(state)
+    return data
 
 
 # ---------------------------------------------------------------- pictures
@@ -1201,12 +1300,26 @@ def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
         )
         return result, solution
 
+    films, shared, densities, lost = [], {}, {}, []  # for compare.npz, which must never cost the comparison
+
+    def film(i, solution, n, turned, size, **how):
+        def extra(c, position):
+            return Solution(meshes[i], spec, size, log, chosen=[(c, position)], **how)
+
+        if lost:
+            return
+        try:
+            films.append(film_data(i, solution, extra, n, len(spec["cases"]), shared, rotation, turned))
+        except (Refused, ValueError, MemoryError) as exc:
+            lost.append(f"{names[i]}: {exc}")
+
     results, chosen, base = [], [], None
     for i in range(len(meshes)):  # the solid screen, each in its file's frame
         result, solution = solve(i, coarse, direction, origin=source.bounds[0], base=base)
         base = solution.model.nodes if base is None else base
         results.append(result)
         chosen.append(worst_positions(solution, direction))
+        film(i, solution, direction, False, coarse, origin=source.bounds[0], base=base)
         del solution  # one stiffness matrix at a time
 
     fine = None
@@ -1216,19 +1329,23 @@ def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
             warnings.append(warning if fine else f"{warning}; the grams still count walls and infill")
     if fine:
         corner, base = (source.vertices @ rotation[:3, :3].T).min(0), None
+        films = []  # redone with structure; `shared` keeps the screen's load positions for unsolved cases
         for i in range(len(meshes)):
             symmetry = results[i]["symmetry"]
             results[i], solution = solve(i, fine, UP, pose=rotation, structure=structure, chosen=chosen[i], origin=corner, base=base)
             results[i]["symmetry"] = symmetry
             base = solution.model.nodes if base is None else base
+            densities[i] = np.where(solution.grid, solution.density, np.nan), solution.lo  # NaN: no voxel there
+            film(i, solution, UP, True, fine, pose=rotation, structure=structure, origin=corner, base=base)
             del solution
     elif structure:  # not solved with structure, but the plastic is still counted with it
         for i, mesh in enumerate(meshes):
             turned = mesh.copy()
             turned.apply_transform(rotation)
-            grid, _ = fem.voxelise(turned, coarse)
+            grid, lo = fem.voxelise(turned, coarse)
             share, infill = print_field(grid, coarse, structure)
-            results[i]["printed"] = (share + (1 - share) * infill)[grid].mean()
+            densities[i] = np.where(grid, share + (1 - share) * infill, np.nan), lo
+            results[i]["printed"] = densities[i][0][grid].mean()
 
     density = DENSITY.get(spec["material"]["name"], DENSITY["PLA"])
     supports = [Supports(mesh, bed)(direction)[0] for mesh in meshes]
@@ -1257,9 +1374,46 @@ def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
         *(f"- **Warning: {w}.**" for w in warnings),
     ]
     (out / "compare.md").write_text(compare_text(names, spec, rows, results, notes, density), encoding="utf8")
+    for stale in ("compare.npz", "before-after.png", "film.mp4"):  # drawn from an earlier run: not to be taken for this one
+        (out / stale).unlink(missing_ok=True)
+    if lost:
+        log(f"warning: compare.npz not written, so no picture or film from this run: {lost[0]}")
+    else:
+        given = json.loads(Path(case).read_text(encoding="utf8"))
+        meta = dict(h=fine or coarse, layer_mm=given.get("print", {}).get("layer_mm", PRINT["layer_mm"]), solid=fine is None, warnings=warnings)
+        save_film_data(out / "compare.npz", paths, names, meshes, rotation, spec, rows, films, densities, meta)
     log("\n".join(row["summary"] for row in rows[1:]))
     log(f"wrote {out / 'compare.md'} in {time.time() - start:.0f} s")
     return dict(rows=rows, warnings=warnings, coarse=coarse, fine=fine)
+
+
+def save_film_data(path, paths, names, meshes, rotation, spec, rows, films, densities, meta):
+    """What print_strength_show.py draws from: everything in the print frame, the strings as one JSON field."""
+    arrays, cases = {}, []
+    for i, mesh in enumerate(meshes):
+        arrays[f"vertices_{i}"] = trimesh.transform_points(mesh.vertices, rotation)
+        arrays[f"faces_{i}"] = mesh.faces
+        if i in densities:
+            arrays[f"density_{i}"], arrays[f"lo_{i}"] = densities[i][0].astype(np.float16), densities[i][1]
+    for c, case in enumerate(spec["cases"]):
+        files = []
+        for i in range(len(meshes)):
+            state = films[i][c]
+            for key in ("nodes", "u", "held", "forces", "centres", "value"):
+                arrays[f"{key}_{c}_{i}"] = state[key]
+            arrays.update({f"loaded_{c}_{i}_{j}": zone for j, zone in enumerate(state["loaded"])})
+            # one case: compare.md's own ratio, to the last digit
+            ratio = rows[i]["ratio"] if len(spec["cases"]) == 1 else films[0][c]["own"] / state["own"]
+            files.append(dict(D=state["D"], own=state["own"], ratio=ratio, kind=state["kind"], spot=state["spot"].tolist()))
+        cases.append(dict(name=case["name"], force_N=[load["force_N"] for load in case["loads"]], files=files))
+    meta = dict(
+        files=[
+            dict(name=name, sha256=hashlib.sha256(Path(p).read_bytes()).hexdigest(), grams=row["grams"], broken=bool(row["broken"]))
+            for name, p, row in zip(names, paths, rows)
+        ],
+        cases=cases, X_MPa=spec["material"]["X_MPa"], k=spec["material"]["k"], print=spec["print"], rotation=rotation.tolist(), **meta,
+    )
+    np.savez_compressed(path, meta=json.dumps(meta), **arrays)
 
 
 def compare_rows(names, results, changes):
@@ -1337,8 +1491,8 @@ def main(argv=None):
     parser.add_argument("--bed", type=float, default=270.0, help="side of the square print bed in mm")
     args = parser.parse_intermixed_args(argv)
     comparing = args.command == "compare"
-    if bool(args.copies) != comparing or (args.pose and not comparing):
-        parser.error("compare takes changed copies and may take --pose; the other commands take neither")
+    if (args.copies or args.pose) and not comparing:
+        parser.error("only compare takes changed copies and --pose")
     try:
         import resource
 
