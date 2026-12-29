@@ -614,6 +614,13 @@ class Compare(unittest.TestCase):
         cls.report = (folder / "out" / "compare.md").read_text()
         cls.picture = (folder / "out" / "compare.png").stat().st_size
 
+    def test_a_copy_with_another_number_of_through_openings_is_pointed_at(self):
+        warning = "slot.stl has 1 through openings, the original 0"
+        self.assertIn(warning, self.output)
+        self.assertIn(warning, self.report)
+        for name in ("chamfer", "rib", "same"):
+            self.assertNotIn(f"{name}.stl has", self.report)
+
     def test_a_chamfer_and_a_rib_at_the_root_beat_the_plain_bracket(self):
         for name in ("chamfer", "rib"):
             row = self.rows[name]

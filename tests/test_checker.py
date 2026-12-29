@@ -662,6 +662,19 @@ class CheckerSyntheticTest(TmpCase):
         self.assertIn(("extra/latin1.txt", "UNSCANNED_BINARY"), got)
         self.assertFalse({p for p, _ in got} & {"extra/ok.txt", "extra/empty.txt"}, "valid UTF-8 and empty files are clean")
 
+    def test_a_reviewed_binary_passes_only_with_its_own_bytes_at_its_own_path(self):
+        make_repo(self.tmp)
+        [(rel, _)] = check_skills.REVIEWED_BINARY.items()
+        data = (Path(__file__).resolve().parents[1] / rel).read_bytes()
+        target, elsewhere = self.tmp / rel, self.tmp / "extra" / "font.ttf"
+        for path in (target, elsewhere):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(data)
+        flagged = lambda: {p for p, c, _ in check_skills.check(self.tmp) if c == "UNSCANNED_BINARY"}
+        self.assertEqual(flagged(), {"extra/font.ttf"})
+        target.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        self.assertEqual(flagged(), {"extra/font.ttf", rel})
+
     def test_former_vendor_paths_get_no_privacy_exemption(self):
         make_repo(self.tmp)
         d = self.tmp / "skill-creator"

@@ -26,7 +26,9 @@ Checks per top-level folder that contains SKILL.md:
   checker, the tests and any retained licence text. There is no vendor
   exemption and no suffix whitelist: a file is scanned if it is valid UTF-8
   text without NUL bytes; any other file is reported as UNSCANNED_BINARY
-  instead of being silently skipped;
+  instead of being silently skipped. The one exception is REVIEWED_BINARY, a
+  list of exact paths pinned to the SHA-256 of bytes a reviewer has read
+  (a bundled font); any other bytes, or the same bytes elsewhere, are reported;
 * optionally, organisation-specific terms supplied by the caller with
   --deny-file (one term per line, whole-word, '#' comments). No such term is
   built in, so none can leak from this file;
@@ -68,6 +70,11 @@ ALLOWED_KEYS = {"name", "description", "license", "compatibility", "metadata", "
 NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SKIP_DIRS = {".git"}
 ORPHAN_OK = {"LICENSE.txt", "UPSTREAM.md"}  # a retained licence text and a provenance note are shipped, not linked
+# Binary files that ship although they cannot be scanned as text: exact path -> SHA-256. A subset of Inter 4.001
+# (SIL OFL, its text beside it); its name table holds the upstream copyright, designer and licence strings only.
+REVIEWED_BINARY = {
+    "cad-modeling-and-reverse-engineering/assets/fonts/Inter-film.ttf": "79e0c08a9e7565ac91baa72e6d5564351584e8a4f0a466e5deca1bb6ebbf6333",
+}
 # Names of files that references describe as outputs of a procedure, not shipped files.
 OUTPUT_NAMES = {"report.md", "print-feedback.md", "notes.md", "REPORT.md", "PROGRESS.md", "README.md",
                 "architecture.md", "FINDINGS-DETAIL.md", "NEEDS-VALIDATION.md"}
@@ -541,7 +548,8 @@ def _privacy(root: Path, paths, add, deny=()):
         rel = p.relative_to(root).as_posix()
         text = _utf8_text(p)
         if text is None:
-            add(rel, "UNSCANNED_BINARY", "not valid UTF-8 text (NUL bytes or invalid UTF-8): not scanned; opaque files should not ship in the public tree")
+            if REVIEWED_BINARY.get(rel) != hashlib.sha256(p.read_bytes()).hexdigest():
+                add(rel, "UNSCANNED_BINARY", "not valid UTF-8 text (NUL bytes or invalid UTF-8): not scanned; opaque files should not ship in the public tree")
             continue
         for code, rx in PRIVACY:
             m = rx.search(text)
