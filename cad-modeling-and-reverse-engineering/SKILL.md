@@ -21,7 +21,7 @@ Slicer settings, materials, supports, calibration and printer operation belong t
 | Edit an existing STL (bore, feature, edge repair, inserts, unions) | `references/stl-feature-audit-and-edit.md` |
 | Painted, multicolour or multi-part 3MF file-level edits (not slicer-UI painting) | `references/painted-3mf-editing.md` |
 | Fix wrong colour labels on a dense painted mesh | `references/paint-label-repair.md`, then `references/vision-model-review.md` only if a vision model is used |
-| Printable design, tolerance, export and readback gates | `references/design-and-fit-gates.md` |
+| Printable design, tolerance, export and readback gates; own breakaway supports (fins) in the model instead of slicer supports | `references/design-and-fit-gates.md` |
 | Holder, insert, cradle, clip: clearance and retention | `references/fit-clearance-and-retention.md` |
 | Which way to print a functional part, where its layers would part, an STL turned to that pose; whether a chamfer, rib, holes or thinner sections make it stronger or cheaper | `references/print-orientation-and-strength.md` |
 | A before/after picture or a short film that shows a user where a part gives way and how much a change helps | `references/print-orientation-and-strength.md`, Pictures and film |

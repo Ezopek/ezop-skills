@@ -40,7 +40,7 @@ These stay in force for every task; case detail lives in the references.
 | Nozzle swap, line width, flow limits, Orca `Nozzle volume`; verifying a slicer setting; auditing a 3MF project or G-code | `references/slicer-semantics-and-evidence.md` |
 | General FDM material, slicer and diagnostic baseline; pressure-advance and flow calibration | `references/fdm-material-and-diagnostics.md` |
 | Seam gaps or pits, short-hop retraction, Z-hop, sparse-infill scrape | `references/orca-seam-retraction-and-scrape.md` (analysers: `scripts/`) |
-| First-layer colour, PLA/PETG support interfaces, tree supports, support roots, painted-top opacity | `references/orca-support-interfaces-and-first-layer.md` |
+| First-layer colour, PLA/PETG support interfaces, tree supports, support roots, painted-top opacity; slicing own breakaway supports (fins) | `references/orca-support-interfaces-and-first-layer.md` |
 | Slicer forks, profile migration, build hosts, Linux runtime and input problems | `references/slicer-forks-builds-and-runtime.md` |
 | Automated project and G-code audit reports | `references/orca-audit-tooling.md` |
 | Printer purchase, multicolour architectures, prime tower principles | `references/multicolor-printer-architecture.md` |

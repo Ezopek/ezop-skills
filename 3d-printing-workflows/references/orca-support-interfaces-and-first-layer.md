@@ -40,6 +40,18 @@ Orca 2.4.2 has no per-island interface brush. The mechanisms and scopes:
 
 For fragile micro-interfaces prefer: paint a larger contiguous underside contact where geometry permits, reduce interface speed, slice, inspect the `Support interface` toolpaths; use global expansion only if painting cannot enlarge enough; if no adjacent facets exist use controlled expansion or purpose-built sacrificial geometry.
 
+### 3.1 Bridging onto breakaway walls drawn in the model
+
+For supports that are part of the mesh, not slicer supports; their geometry is in the `cad-modeling-and-reverse-engineering` skill (design and fit gates). Tried with OrcaSlicer 2.5.4, PLA, 0.2 mm layers, 0.4 mm nozzle. Set on that object only:
+
+- Supports off.
+- `extra_perimeters_on_overhangs` off. On, it drew closed loops hanging in the air instead of straight bridges. Keep it per object: off for the whole plate, a neighbouring part lost the middle of its slicer support, in a profile that did not support bridges.
+- `bridge_angle` explicit, so lines run across the walls (179° here, because 0 means automatic). Left automatic, the lines ran along the walls, in the air: under the part the slicer saw only the tiny teeth.
+- `thick_bridges` off with a 0.2 mm gap, because a 0.4 mm strand would fill it (reasoned, not printed).
+- In the preview, the first layer above the walls must be straight lines from wall to wall, and every tooth needs a path in the gap layer.
+
+Bridge flow 0.9 reduced sag by only 0.10 mm in one print (0.40 to 0.30 mm at mid depth): not adopted.
+
 ## 4. Tree-support diagnostic pattern
 
 With `On build plate only` disabled, branches may start on the model or run close to its sides. A branch-side region is controlled by XY clearance, not interface logic, so it may legitimately use the body material. If it appears to fuse:

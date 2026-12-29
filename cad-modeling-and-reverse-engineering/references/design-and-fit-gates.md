@@ -31,6 +31,49 @@ When a deliberately chosen build orientation leaves a part poorly seated or free
 
 Inspiration: Slant 3D, [How to Design Better Support Fins for 3D Printing](https://www.youtube.com/watch?v=vnn4XeKQobs). Do not inherit its all-machine/material/scaling guarantees; [Arachne's feature-size and variable-width behaviour](https://help.prusa3d.com/article/arachne-perimeter-generator_352769) is one documented reason to verify the actual slice.
 
+### 1.1.1 Breakaway walls under a flat, raised underside
+
+For a flat underside high above the bed that must stay flat and free, when orientation, a 45° chamfer or splitting (section 1) does not remove the need for support. The sibling-file, export and slice checks of 1.1 apply. The slicer must bridge straight across the walls: settings are in the `3d-printing-workflows` skill (support reference). Without that skill, hand over at least this: extra perimeters on overhangs off, bridge angle across the walls.
+
+Walls run front to back. The shape that worked:
+
+- One extrusion wide (0.45 mm), joined alternately at front and back into one snake, so below the flare each layer is one stroke.
+- Wall axes about 9.5 mm apart, leaving up to about 8 mm of clear bridge at the top. Wider spans with the front edge supported were not tried; about 18 mm between only two side fins sagged 0.82 mm.
+- Just under the part each wall flares at 45° to a top 1.26 mm wide (middle wall and links) or 2.1 mm (side walls, outer face flush with the part edge), with 0.4 mm of vertical lip.
+- The top stops 0.2 mm (one layer) below the part. Teeth fill that gap and overlap both bodies: 0.8 mm long, 0.6 mm wide, about every 9 mm; the front tooth is 1.2 mm long, so it reaches all three perimeters of the front edge.
+- Foot 0.4 mm high, 3 mm wide (2 mm under the links).
+
+Why:
+
+- **Bridge ends.** The slicer ends bridge lines at the inner side of the part's own perimeters. A side fin sized as three of them (3 × 0.42 = 1.26 mm) stopped 0.08 mm short of the ends, and a loop hung down in both prints that had it. Make the side wall's top reach at least about 0.8 mm further in than the perimeters.
+- **Front edge.** It sags most, because its perimeters bridge with nothing under them: with two side fins, 0.82 mm there against 0.40 mm at mid depth. Carry a wall or a link right up to that edge.
+- **Teeth** should give before the wall does (reasoned from one observation). A separate one-line wall with teeth every 4.4 mm, gripped low, snapped a few layers under the part and left a sliver to remove. The joined walls came off by fingers in one piece at the first try. Tooth spacing, foot width and joining changed together, so which of them helped is not known. Teeth leave small marks.
+
+**Measured**, one print of each variant: a shelf 21 mm wide and 2.4 mm thick, held at the back by a sleeve, front edge free, underside 18 mm above the bed; PLA, 0.2 mm layers, 0.4 mm nozzle, one toolchanger printer, three plates. Sag is thickness minus 2.4 mm at the front edge (at its centre, or 5 mm beside it where a wall stood in the middle).
+
+| Under the shelf | Sag, mm |
+|---|---|
+| Slicer's normal supports | 0.22 |
+| Two side fins, three lines (1.26 mm) wide | 0.82 |
+| Three thick fins (side fins 2.1 mm wide over their full height) | 0.17 |
+| Four thick fins (same sides) | 0.12 |
+| Three separate one-line walls | 0.19-0.20 |
+| Joined one-line walls (the shape above) | 0.20-0.23 |
+
+**Slicer estimates** (OrcaSlicer 2.5.4, each part sliced alone), not print times; the larger shelf was not printed.
+
+| Support | Shelf above | 60 × 50 mm shelf, 30 mm up |
+|---|---|---|
+| Slicer, normal | 21 min 37 s, 8.4 g | 1 h 20 min, 35 g |
+| Slicer, tree | not re-sliced with these settings | 2 h 7 min, 27 g |
+| Three-line fins | 21 min 32 s, 7.5 g | 1 h 20 min, 29 g |
+| Separate one-line walls | 18 min 58 s, 5.9 g | not compared |
+| Joined one-line walls | 18 min 4 s, 6.0 g | 1 h, 19 g |
+
+Separate paths cost the time, more than grams do. Each travel between them retracts and z-hops, roughly 0.4 s each (a crude estimate from slicer total minus motion time, 0.8 mm z-hop). A three-line wall slices into several paths per layer, a one-line wall into one, joined walls into one altogether.
+
+**Limits:** one shape, PLA only, printed up to 18 mm tall. Taller or larger parts, PETG and zero-gap two-material tops are untested. The gain is in slicer-estimated time and material; measured sag was about that of slicer supports.
+
 ### 1.2 Printed flexures: snap-fits and living hinges
 
 Both fail the same three ways: too much strain, flex across layer interfaces, a brittle material. Orient so the bend runs along the layers (see "Orient for the load path" above).
