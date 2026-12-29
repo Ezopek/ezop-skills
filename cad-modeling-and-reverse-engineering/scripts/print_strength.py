@@ -1257,6 +1257,11 @@ def changes_of(source, mesh, spec):
     return added, removed, broken
 
 
+def openings(mesh):
+    """Through openings of a closed mesh, from the Euler number of its shells."""
+    return len(mesh.split(only_watertight=False)) - mesh.euler_number // 2
+
+
 def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
     """Solve the part and every changed copy under one load case, one pose and one voxel size."""
     start = time.time()
@@ -1287,6 +1292,11 @@ def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
     for name, mesh in zip(names[1:], meshes[1:]):
         check_copy(name, mesh, source, spec, coarse)
     changes = [changes_of(source, mesh, spec) for mesh in meshes[1:]]
+    holes = [openings(mesh) for mesh in meshes]
+    for name, count in zip(names[1:], holes[1:]):
+        if count != holes[0]:  # a closed channel no longer does what it was made for, and no strength figure shows it
+            warnings.append(f"{name} has {count} through openings, the original {holes[0]}: check what the closed or new ones are for")
+            log(f"warning: {warnings[-1]}")
 
     def solve(i, size, direction, **how):
         try:
@@ -1374,13 +1384,13 @@ def compare(part, case, copies, out, pose=None, h=None, bed=270.0, log=print):
         *(f"- **Warning: {w}.**" for w in warnings),
     ]
     (out / "compare.md").write_text(compare_text(names, spec, rows, results, notes, density), encoding="utf8")
-    for stale in ("compare.npz", "before-after.png", "film.mp4"):  # drawn from an earlier run: not to be taken for this one
+    for stale in ("compare.npz", "before-after.png", "film.mp4", "check.mp4", "show.mp4", "preview.png"):  # drawn from an earlier run: not to be taken for this one
         (out / stale).unlink(missing_ok=True)
     if lost:
         log(f"warning: compare.npz not written, so no picture or film from this run: {lost[0]}")
     else:
         given = json.loads(Path(case).read_text(encoding="utf8"))
-        meta = dict(h=fine or coarse, layer_mm=given.get("print", {}).get("layer_mm", PRINT["layer_mm"]), solid=fine is None, warnings=warnings)
+        meta = dict(h=fine or coarse, layer_mm=given.get("print", {}).get("layer_mm", PRINT["layer_mm"]), solid=fine is None, warnings=warnings, openings=holes)
         save_film_data(out / "compare.npz", paths, names, meshes, rotation, spec, rows, films, densities, meta)
     log("\n".join(row["summary"] for row in rows[1:]))
     log(f"wrote {out / 'compare.md'} in {time.time() - start:.0f} s")
@@ -1405,7 +1415,9 @@ def save_film_data(path, paths, names, meshes, rotation, spec, rows, films, dens
             # one case: compare.md's own ratio, to the last digit
             ratio = rows[i]["ratio"] if len(spec["cases"]) == 1 else films[0][c]["own"] / state["own"]
             files.append(dict(D=state["D"], own=state["own"], ratio=ratio, kind=state["kind"], spot=state["spot"].tolist()))
-        cases.append(dict(name=case["name"], force_N=[load["force_N"] for load in case["loads"]], files=files))
+        # one force that may also act reversed: a file weaker than in the filmed state is then weaker the opposite way
+        opposite = "around" not in case and [load["set"] for load in case["loads"]] == ["either_sign"]
+        cases.append(dict(name=case["name"], force_N=[load["force_N"] for load in case["loads"]], files=files, opposite=opposite))
     meta = dict(
         files=[
             dict(name=name, sha256=hashlib.sha256(Path(p).read_bytes()).hexdigest(), grams=row["grams"], broken=bool(row["broken"]))
