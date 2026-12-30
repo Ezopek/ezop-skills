@@ -33,7 +33,7 @@ Inspiration: Slant 3D, [How to Design Better Support Fins for 3D Printing](https
 
 ### 1.1.1 Breakaway walls under a flat, raised underside
 
-For a flat underside high above the bed that must stay flat and free, when orientation, a 45° chamfer or splitting (section 1) does not remove the need for support. The sibling-file, export and slice checks of 1.1 apply. With PETG and PLA at hand, first make the choice in the `3d-printing-workflows` skill (support reference, two-material support tops). The slicer must bridge straight across the walls: its settings are there too. Without that skill, hand over at least this: extra perimeters on overhangs off, bridge angle across the walls as they lie on the plate (the slicer measures it against the bed).
+For a flat underside high above the bed that must stay flat and free, when orientation, a 45° chamfer or splitting (section 1) does not remove the need for support. The sibling-file, export and slice checks of 1.1 apply. With PETG and PLA at hand, first make the choice in the `3d-printing-workflows` skill (support reference, two-material support tops). The slicer must bridge straight across the walls: its settings are there too. Without that skill, hand over at least this: extra perimeters on overhangs off, bridge angle across the walls as they lie on the plate (bed frame, unless the slicer aligns it to the model).
 
 Walls run front to back. The shape that worked:
 
@@ -76,7 +76,7 @@ Separate paths cost the time, more than grams do. Each travel between them retra
 
 Why closed (one print, PETG part, PLA top, shelf underside 8 mm up): with only 4.2 mm caps along the walls, open between them, the shelf measured at the front edge 2.35 mm thick over a cap and 2.70 and 2.58 mm between them; over the closed plate 2.38 mm at the centre and visibly even, against 2.4 mm nominal. The part had been turned 35° without correcting the bridge angle, so lines crossed the gaps over about 7 mm and the sag between caps is probably somewhat overstated. Both came off with a little levering, harder than one-material walls, and left no PLA behind. Removal from large or delicate undersides may be harder (untested).
 
-**Limits:** one shape. Printed in PLA alone up to 18 mm tall and in PETG with PLA 8 mm tall; taller or larger parts and PETG alone are untested. With one material the gain over slicer supports is in slicer-estimated time and material, at about the same measured sag; the two-material plate is slower than slicer supports with a top in the other material, but lighter.
+**Limits:** one shape. Printed in PLA alone up to 18 mm tall and in PETG with PLA 8 mm tall; taller or larger parts and PETG alone are untested. With one material the gain over slicer supports is in slicer-estimated time and material, at about the same measured sag; for the two-material plate, OrcaSlicer's estimates for two PETG-part slices (underside 8 and 30 mm up) show it slower than slicer supports with a PLA top, but lighter.
 
 ### 1.2 Printed flexures: snap-fits and living hinges
 

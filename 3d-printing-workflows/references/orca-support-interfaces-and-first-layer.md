@@ -56,7 +56,7 @@ On the part object:
 - `bridge_no_support=0`. With 1 the slicer treats the middle of a shelf as a bridge and leaves it unsupported.
 - `extra_perimeters_on_overhangs` off and an explicit `bridge_angle` (section 3.1).
 
-For the whole plate: `independent_support_layer_height=0` (left on, the contact layers sliced 0.32 mm thick) and no prime tower (printed on a toolchanger). Under a PLA part, let the bed follow the first filament printed, the PLA, which need not be slot 1 (`bed_temperature_formula=by_first_filament`): the PETG never touches the bed.
+For the whole plate: `independent_support_layer_height=0` (left on, the contact layers sliced 0.32 mm thick) and no prime tower (printed on a toolchanger). On a plate where PLA is printed first and no PETG part touches the bed, set the printer profile's `bed_temperature_formula=by_first_filament`.
 
 In the preview, check by filament which layers got which material, and follow the interface material's **travel moves**. With several objects on one plate its nozzle may cross the gap between a support and a wall and leave a strand that the part then traps (seen once; the cause is inferred from the single crossing in the G-code).
 
@@ -64,7 +64,7 @@ In the preview, check by filament which layers got which material, and follow th
 
 Read in the [2.5.4 source](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.5.4/src/libslic3r/Support/SupportParameters.hpp) and sliced, **not printed**:
 
-- With different body and interface filaments and at least two interface layers, exactly **one** solid layer, the one furthest from the model, is in the body material. A higher `support_interface_top_layers` only adds interface material. With one layer there is no body-material layer. Some PLA inside a three-layer dense interface is therefore not proof that PETG was skipped.
+- With different body and interface filaments and at least two interface layers, exactly **one** layer, the one furthest from the model, is in the body material; it takes the interface density, so it is solid only with `support_interface_spacing=0`. A higher `support_interface_top_layers` only adds interface material. With one layer there is no body-material layer. Some PLA inside a three-layer dense interface is therefore not proof that PETG was skipped.
 - Exception: the interface filament is marked **Soluble material** (`filament_soluble`, filament settings, advanced mode), the body filament is not, and the top Z distance is 0. The body-material count is then min(layers / 2, 2), rounded down: 4 = 2 + 2, 5 = 2 + 3, 8 = 2 + 6 (body + interface). Use a separate copy of the filament profile for this. Three body-material layers are not reachable this way.
 - In a generated 3MF the per-filament value must be a list and be named in `different_settings_to_system` for the filament entries, otherwise the parent profile's value is used.
 
@@ -93,7 +93,7 @@ For supports that are part of the mesh, not slicer supports; their geometry is i
 
 - Supports off.
 - `extra_perimeters_on_overhangs` off. On, it drew closed loops hanging in the air instead of straight bridges. Keep it per object: off for the whole plate, a neighbouring part lost the middle of its slicer support, in a profile that did not support bridges (`bridge_no_support=1`).
-- `bridge_angle` explicit, so lines run across the walls. It is measured against the bed, not the part: with walls front to back on an unrotated part, 180° gives an exactly horizontal bridge (0 means automatic), and a part turned 35° on the plate needs 35°. Left automatic, the lines ran along the walls, in the air: under the part the slicer saw only the tiny teeth.
+- `bridge_angle` explicit, so lines run across the walls. Left automatic (0), they ran along the walls, in the air: under the part the slicer saw only the tiny teeth. With `align_infill_direction_to_model` and `relative_bridge_angle` off, as in these prints, the angle is measured against the bed: walls front to back take 180° (exactly horizontal), after turning the part 35° it needs 35°. With the first on, Orca adds that turn itself (read in the source, not tried).
 - `thick_bridges` off with a 0.2 mm gap, because a 0.4 mm strand would fill it (reasoned, not printed).
 - In the preview, check two layers: in the gap layer every tooth needs a path, and the first part layer above it must be straight lines from wall to wall.
 
