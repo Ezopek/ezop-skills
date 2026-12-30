@@ -17,19 +17,66 @@ Do not infer first-layer labels from a plate thumbnail (it usually cannot show t
 
 Scope: painting colours or supports in a slicer UI is print-side tool assignment and stays in the printing workflow, including the repaint in step 6. Editing the 3MF file's mesh or paint data outside a slicer is standalone archive work for the geometry workflow.
 
-## 2. PLA model with a PETG support interface
+## 2. Two-material support tops (PETG and PLA)
 
-Using PETG only for the interface of PLA supports works because the materials adhere weakly; zero top and bottom Z distance can then give a well-supported surface that still separates. Treat it as a high-value **top-interface technique** for broad, well-anchored flat overhangs and dedicated multi-head printers, not a universal default. The deliberately weak bond is a failure mode for tiny islands, tall support feet that begin on the model, wet or stringy PETG and organic geometry.
+Using the other material (PETG under PLA, or PLA under PETG) only for the interface works because the two adhere weakly; zero top and bottom Z distance can then give a well-supported surface that still separates. Treat it as a high-value **top-interface technique** for broad, well-anchored flat overhangs and dedicated multi-head printers, not a universal default. The deliberately weak bond is a failure mode for tiny islands, tall support feet that begin on the model, wet or stringy PETG and organic geometry.
 
-Keep these distinct: **top interface** (under overhangs), **bottom interface** (where support lands on the model), **support body**, and **lateral XY proximity** (`support_object_xy_distance`; not automatically an interface, so need not use PETG). The top and bottom interface layer counts are separate controls, and zero is allowed for either (Orca's documentation of these settings describes them independently; verify the exact version and the printed paths, because it gives semantics, not a PETG physical validation: https://github.com/OrcaSlicer/OrcaSlicer/wiki/support_settings_advanced). Set both nonzero when the intent is dual-sided isolation of a DIFFERENT material at both zero-gap model-facing contacts, that is under overhangs and where support stands on the model. Merely allowing supports to start on the model does not force both. The top-only technique (bottom interface layers 0) stays a deliberate, qualified alternative, provided the bottom contact then keeps a normal detachable gap as described below. Assign PETG to `support_interface_filament`, leave the support base on the default model-compatible material, and set zero Z distances only after validating the material pair.
+Keep these distinct: **top interface** (under overhangs), **bottom interface** (where support lands on the model), **support body**, and **lateral XY proximity** (`support_object_xy_distance`; not automatically an interface, so need not use PETG). The top and bottom interface layer counts are separate controls, and zero is allowed for either (Orca's documentation of these settings describes them independently; verify the exact version and the printed paths, because it gives semantics, not a PETG physical validation: https://github.com/OrcaSlicer/OrcaSlicer/wiki/support_settings_advanced). Set both nonzero when the intent is dual-sided isolation of a DIFFERENT material at both zero-gap model-facing contacts, that is under overhangs and where support stands on the model. Merely allowing supports to start on the model does not force both. The top-only technique (bottom interface layers 0) stays a deliberate, qualified alternative, provided the bottom contact then keeps a normal detachable gap as described below. Assign the other material to `support_interface_filament` and the model's material to `support_filament`, each explicitly, and set zero Z distances only after validating the material pair.
 
-Interface transition semantics (verify): with at least two interface layers Orca prints the layer furthest from the model (the bonding layer) in the base filament. 1 layer: 1 interface layer; 2 layers: 1 interface plus 1 base bonding layer; N layers: N-1 interface plus 1 base bonding layer. Some PLA inside a three-layer dense interface is not proof that PETG was skipped.
+### Flat raised underside: which support
+
+- **Default: slicer supports with the top in the other material** (settings below), for a PETG part, or a PLA part whose underside must be flat.
+- **Alternative: an own drawn support**, a snake wall with a closed plate of 3 body-material layers and 4 top-material layers, for shapes the slicer handles badly or when its single base layer shows. Geometry: `cad-modeling-and-reverse-engineering` skill (design and fit gates, breakaway walls); slicing it: section 3.1.
+- **PETG part with a PLA top** came out clean. **PLA part with a PETG top** works and releases too, but was dirtier in the one print made: for a PLA part use a PETG top only when the underside must be flat, otherwise plain PLA breakaway support.
+
+**Printed**, both supports side by side:
+
+| | Slicer supports | Own closed-plate support |
+|---|---|---|
+| PETG part, PLA top | No visible sag, slightly wavy, uneven by the wall | No visible sag, smoother; a groove about 1 mm wide by the wall, where the plate stops |
+| PLA part, PETG top | Mostly flat; a long dent about 7 mm from the wall and a small one by it | Mostly flat; a PETG strand trapped in the 1 mm gap by the wall |
+
+All came off. Within each direction the two supports released about equally easily (a judgement by hand); the two directions were not compared with each other. The cause of the dent is an **inference** from its angle: probably one lifted line of the single base layer (a PETG layer above it ran the same way and is the other candidate).
+
+**Slicer estimates** (OrcaSlicer 2.5.4, PETG part, each sliced alone, part and support together), not print times:
+
+| Support | Underside 8 mm up | Underside 30 mm up |
+|---|---|---|
+| Slicer: PETG body, PLA top | 12 min 53 s, 3.26 g, 4 changes | 30 min 7 s, 7.34 g, 4 changes |
+| Own: PETG body, PLA top | 16 min 25 s, 3.17 g, 4 changes | 33 min 9 s, 5.37 g, 4 changes |
+| Slicer: whole support in PLA | 16 min 7 s, 3.23 g, 40 changes | 39 min 37 s, 7.25 g, 150 changes |
+
+### Settings that printed well (slicer supports)
+
+On the part object:
+
+- Normal (auto) supports, threshold 30°; body and interface filament set separately, as above.
+- `support_top_z_distance=0`, `support_bottom_z_distance=0.2`, bottom interface layers 0.
+- `support_interface_top_layers=4`, `support_interface_spacing=0`, Rectilinear Interlaced, `support_interface_speed` 40 mm/s.
+- `bridge_no_support=0`. With 1 the slicer treats the middle of a shelf as a bridge and leaves it unsupported.
+- `extra_perimeters_on_overhangs` off and an explicit `bridge_angle` (section 3.1).
+
+For the whole plate: `independent_support_layer_height=0` (left on, the contact layers sliced 0.32 mm thick) and no prime tower (printed on a toolchanger). Under a PLA part, let the bed follow the first filament printed, the PLA, which need not be slot 1 (`bed_temperature_formula=by_first_filament`): the PETG never touches the bed.
+
+In the preview, check by filament which layers got which material, and follow the interface material's **travel moves**. With several objects on one plate its nozzle may cross the gap between a support and a wall and leave a strand that the part then traps (seen once; the cause is inferred from the single crossing in the G-code).
+
+### Which layers get which material
+
+Read in the [2.5.4 source](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.5.4/src/libslic3r/Support/SupportParameters.hpp) and sliced, **not printed**:
+
+- With different body and interface filaments and at least two interface layers, exactly **one** solid layer, the one furthest from the model, is in the body material. A higher `support_interface_top_layers` only adds interface material. With one layer there is no body-material layer. Some PLA inside a three-layer dense interface is therefore not proof that PETG was skipped.
+- Exception: the interface filament is marked **Soluble material** (`filament_soluble`, filament settings, advanced mode), the body filament is not, and the top Z distance is 0. The body-material count is then min(layers / 2, 2), rounded down: 4 = 2 + 2, 5 = 2 + 3, 8 = 2 + 6 (body + interface). Use a separate copy of the filament profile for this. Three body-material layers are not reachable this way.
+- In a generated 3MF the per-filament value must be a list and be named in `different_settings_to_system` for the filament entries, otherwise the parent profile's value is used.
+
+**Limits** of the printed results: one toolchanger printer, one PETG/PLA pair, 0.4 mm nozzle, 0.2 mm layers, a shelf 21 × 23 mm with its underside 8 mm above the bed. Each table cell is one judged print (the PETG-part plate ran twice, both completed, and the closed plate had also done well on an earlier one). Larger areas, arcs, small islands and supports standing on the model are untested. The operator recalls an earlier PETG-body, PLA-top setup that did not hold, settings unknown.
+
+### Other controls
 
 `support_interface_not_for_body` (**Avoid interface filament for base**) affects the support body only; it does not repair a missing model-facing interface or an explicitly wrong body tool. Prove the emitted role and tool mapping in G-code. `flush_into_support` can make the body appear in assorted colours; disable it temporarily during diagnosis and inspect Preview by Filament or Tool with the layer slider.
 
 If a PETG bottom interface acts as a slip plane, a controlled alternative is `Bottom interface layers = 0` with the body in model material and `Bottom Z distance` restored to a normal detachable gap (one layer, commonly 0.2 mm; 0.1 mm only if extra anchoring is worth the scarring). Never disable the bottom interface while leaving same-material support at zero bottom gap, because PLA on PLA at zero gap can weld. Prefer routing support to the bed, or larger painted contacts, when the model-facing top surface must stay pristine.
 
-A safe starting baseline for a PLA model with PETG used only as top interface (illustrative; one validated project): body in model PLA; interface on the PETG tool; 3 top interface layers; top Z distance 0; top spacing 0; Rectilinear Interlaced pattern; bottom interface layers 0; bottom Z one normal layer; interface speed about 40 mm/s. Keep `On build plate only` off when trees must reach internal overhangs (enabling it can silently remove critical internal supports); verify before using it. Do not enable interface loops, enlarge tips or add global expansion reflexively when the corrected baseline already slices without branch warnings; make those later physical A/B tests.
+Keep `On build plate only` off when trees must reach internal overhangs (enabling it can silently remove critical internal supports); verify before using it. Do not enable interface loops, enlarge tips or add global expansion reflexively when the corrected baseline already slices without branch warnings; make those later physical A/B tests.
 
 ## 3. Manual contact enlargement (what Orca does and does not offer)
 
@@ -42,13 +89,15 @@ For fragile micro-interfaces prefer: paint a larger contiguous underside contact
 
 ### 3.1 Bridging onto breakaway walls drawn in the model
 
-For supports that are part of the mesh, not slicer supports; their geometry is in the `cad-modeling-and-reverse-engineering` skill (design and fit gates). Tried with OrcaSlicer 2.5.4, PLA, 0.2 mm layers, 0.4 mm nozzle. Set on that object only:
+For supports that are part of the mesh, not slicer supports; their geometry is in the `cad-modeling-and-reverse-engineering` skill (design and fit gates). Tried with OrcaSlicer 2.5.4, PLA and the PETG/PLA pair, 0.2 mm layers, 0.4 mm nozzle. Set on that object only:
 
 - Supports off.
-- `extra_perimeters_on_overhangs` off. On, it drew closed loops hanging in the air instead of straight bridges. Keep it per object: off for the whole plate, a neighbouring part lost the middle of its slicer support, in a profile that did not support bridges.
-- `bridge_angle` explicit, so lines run across the walls (179° here, because 0 means automatic). Left automatic, the lines ran along the walls, in the air: under the part the slicer saw only the tiny teeth.
+- `extra_perimeters_on_overhangs` off. On, it drew closed loops hanging in the air instead of straight bridges. Keep it per object: off for the whole plate, a neighbouring part lost the middle of its slicer support, in a profile that did not support bridges (`bridge_no_support=1`).
+- `bridge_angle` explicit, so lines run across the walls. It is measured against the bed, not the part: with walls front to back on an unrotated part, 180° gives an exactly horizontal bridge (0 means automatic), and a part turned 35° on the plate needs 35°. Left automatic, the lines ran along the walls, in the air: under the part the slicer saw only the tiny teeth.
 - `thick_bridges` off with a 0.2 mm gap, because a 0.4 mm strand would fill it (reasoned, not printed).
-- In the preview, the first layer above the walls must be straight lines from wall to wall, and every tooth needs a path in the gap layer.
+- In the preview, check two layers: in the gap layer every tooth needs a path, and the first part layer above it must be straight lines from wall to wall.
+
+A closed two-material plate has no teeth and no gap. Make the support a separate object from the part, its body and top each with their own filament, with `interface_shells=1` so that the floor under the top material is solid (without it, sparse infill and a hole in a slice), outer walls before inner, and walls, solid infill and top surface at 40 mm/s. `extra_perimeters_on_overhangs` off and `bridge_angle` go on the part. No prime tower on a toolchanger; under a PLA part the bed rule and the travel check of section 2 apply.
 
 Bridge flow 0.9 reduced sag by only 0.10 mm in one print (0.40 to 0.30 mm at mid depth): not adopted.
 
