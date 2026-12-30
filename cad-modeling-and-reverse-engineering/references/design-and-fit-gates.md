@@ -33,7 +33,7 @@ Inspiration: Slant 3D, [How to Design Better Support Fins for 3D Printing](https
 
 ### 1.1.1 Breakaway walls under a flat, raised underside
 
-For a flat underside high above the bed that must stay flat and free, when orientation, a 45° chamfer or splitting (section 1) does not remove the need for support. The sibling-file, export and slice checks of 1.1 apply. With PETG and PLA at hand, first make the choice in the `3d-printing-workflows` skill (support reference, two-material support tops). The slicer must bridge straight across the walls: its settings are there too. Without that skill, hand over at least this: extra perimeters on overhangs off, bridge angle across the walls as they lie on the plate (bed frame, unless the slicer aligns it to the model).
+For a flat underside high above the bed that must stay flat and free, when orientation, a 45° chamfer or splitting (section 1) does not remove the need for support. The sibling-file, export and slice checks of 1.1 apply. With PETG and PLA at hand, first make the choice in the `3d-printing-workflows` skill (support reference, two-material support tops). The slicer must bridge straight across the walls: its settings are there too. Without that skill, hand over at least this: extra perimeters on overhangs off, bridge angle across the walls as they lie on the plate (bed frame, with any relative or align-to-model angle option off).
 
 Walls run front to back. The shape that worked:
 

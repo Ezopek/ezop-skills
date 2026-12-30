@@ -64,7 +64,7 @@ In the preview, check by filament which layers got which material, and follow th
 
 Read in the [2.5.4 source](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.5.4/src/libslic3r/Support/SupportParameters.hpp) and sliced, **not printed**:
 
-- With different body and interface filaments and at least two interface layers, exactly **one** layer, the one furthest from the model, is in the body material; it takes the interface density, so it is solid only with `support_interface_spacing=0`. A higher `support_interface_top_layers` only adds interface material. With one layer there is no body-material layer. Some PLA inside a three-layer dense interface is therefore not proof that PETG was skipped.
+- With different body and interface filaments and at least two interface layers, exactly **one** layer, the one furthest from the model, is in the body material; it takes the interface density, so it is solid with `support_interface_spacing=0`, as here. A higher `support_interface_top_layers` only adds interface material. With one layer there is no body-material layer. Some PLA inside a three-layer dense interface is therefore not proof that PETG was skipped.
 - Exception: the interface filament is marked **Soluble material** (`filament_soluble`, filament settings, advanced mode), the body filament is not, and the top Z distance is 0. The body-material count is then min(layers / 2, 2), rounded down: 4 = 2 + 2, 5 = 2 + 3, 8 = 2 + 6 (body + interface). Use a separate copy of the filament profile for this. Three body-material layers are not reachable this way.
 - In a generated 3MF the per-filament value must be a list and be named in `different_settings_to_system` for the filament entries, otherwise the parent profile's value is used.
 
