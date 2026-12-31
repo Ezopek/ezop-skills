@@ -21,6 +21,7 @@ Precedence: the task brief and the product's existing design system win; then th
 
 - Contrast threshold is WCAG 2.2 AA. Vercel's "prefer APCA over WCAG 2" is advisory only.
 - After a failed submit, focus goes to the error summary (GOV.UK), not to the first invalid field as the Vercel copy says.
+- Section 5 replaces its whole hit-target MUST, both the 24px and the "mobile ≥44px" parts.
 
 ## 1. Process and anti-generic design
 
@@ -31,7 +32,7 @@ Full text in [references/visual-direction.md](references/visual-direction.md). I
 3. Know the tells of generic AI-generated design and do not spend free choices on them: cream background with terracotta accent; near-black with one acid accent; the SaaS-card kit (identical rounded cards, one radius, same soft shadow, gradient washes); an all-caps tracked eyebrow above every heading; `→` appended to buttons and links; 01/02/03 numbering on things that are not a sequence; a fade-up entrance on every section.
 4. Be distinctive where the brief leaves freedom. For tools, admin panels and data-heavy screens clarity and consistency come first; spend boldness in one place.
 5. The brief's own words win, including when it asks for one of the tells.
-6. Small craft details carry much of the feel; spend them deliberately. Example: continuous (squircle) corners with `corner-shape: squircle` on top of `border-radius`. A detail that is not Baseline yet (MDN) is progressive enhancement behind `@supports`; the design must look right without it.
+6. Small craft details carry much of the feel; spend them deliberately. Examples: continuous (squircle) corners with `corner-shape: squircle` on top of `border-radius`; layered soft shadows for a control's depth; fine grain against gradient banding. These are options for a chosen visual direction, never defaults. A detail that is not Baseline yet (MDN) is progressive enhancement behind `@supports`; the design must look right without it.
 
 ## 2. Layout consistency across pages
 
@@ -39,8 +40,20 @@ Full text in [references/visual-direction.md](references/visual-direction.md). I
 - The page header has the same place, shape and parts on every page of a class. It is never present on some pages of a class and missing on others.
 - Fixed content width and grid per template. Spacing and sizes come from a token scale (for example a 4 px base: 4, 8, 12, 16, 24, 32, 48); no ad-hoc values.
 - Primary actions sit in a fixed position (for example top right of the header, or the form's bottom edge); destructive actions are visually and spatially separate.
+- A table or list row shows at most one or two frequent actions; the rest go in an overflow menu with an accessible name, destructive ones last and set apart. "View" is usually the row itself, with a real link for keyboard and screen readers. An action repeated across rows becomes a bulk action on the selection.
 - Reserve space for content that loads, so nothing shifts: explicit image sizes, skeletons of final size. Target Cumulative Layout Shift at or below 0.1 (web.dev Core Web Vitals; Vercel).
-- Hierarchy, spacing and colour follow the spirit of the book Refactoring UI: build hierarchy with size, weight and colour together instead of size alone; start with more white space than looks needed and tighten; use a limited scale for type, spacing and shadow; use few greys and a few colour shades chosen up front; do not put grey text on a coloured background.
+- Hierarchy, spacing and colour follow the spirit of the book Refactoring UI: build hierarchy with size, weight and colour together instead of size alone; on marketing and reading pages start with more white space than looks needed and tighten; use a limited scale for type, spacing and shadow; use few greys and a few colour shades chosen up front; do not put grey text on a coloured background. Tools on a phone start compact instead.
+
+### Phone density
+
+Content is the main thing; everything around it is small.
+
+- Compare two or three good, current apps of the same kind (body text, line and row height, chrome share); stay near them unless the brief says otherwise.
+- Starting scale for tools and messaging, CSS px: body 14-15 on about 20 px lines, secondary text 12-13, visible buttons and inputs about 32-40 high. This playbook's own, deliberately compact: below Material 3's 16 body large, the 17 pt iOS default body and Material's 56 dp text field (Compose Material 3; Apple HIG).
+- On mobile, text inside a web form field is at least 16 px, against iOS Safari zoom (Vercel); this minimum does not apply to other text.
+- Use scalable units (`rem` on the web): people who need larger text set it in their browser or system; do not enlarge this scale for them.
+- When content does not fit, cut or group it (section 7); do not cram or shrink below this scale.
+- Check at 360 x 800 CSS px (this playbook's own numbers): fixed chrome at rest (header, tabs, composer, bars) takes at most about a quarter of the height; state how many lines of real content show, beside the comparison apps' count. A growing input stops at a limit, then scrolls inside itself.
 
 ## 3. Perceived performance and loading without flicker
 
@@ -68,7 +81,8 @@ This is the floor, including contrast, not a stretch goal.
 
 - Contrast: 4.5:1 for text, 3:1 for large text and for interface components and graphics (WCAG 1.4.3, 1.4.11).
 - Focus is visible and not obscured by sticky headers or footers (2.4.7, 2.4.11).
-- Targets are at least 24x24 CSS px (2.5.8); use 44 px for touch (WCAG 2.5.5, Vercel).
+- Targets are at least 24x24 CSS px, or meet the spacing exception (2.5.8).
+- Visible size is not touch area: extend a small control invisibly to about 44 px where it overlaps no neighbour (beyond this floor: 44 is level AAA, WCAG 2.5.5; Apple HIG asks 44 pt, Android 48 dp). A full-width row is easy to hit and need not be 44 px high.
 - Anything done by dragging also has a single-pointer alternative (2.5.7).
 - Every control works from the keyboard, with focus management as in the WAI-ARIA Authoring Practices (APG); native elements before ARIA.
 - Every input has a label; the page has `lang` (3.1.1); a foreign-language fragment has its own `lang` (3.1.2).
@@ -88,6 +102,7 @@ This is the floor, including contrast, not a stretch goal.
 - Never block paste. Allow password managers and one-time codes.
 - The submit button stays enabled until the request starts, then shows a spinner and keeps its label.
 - Ask only for what the task needs; mark exceptions, not every required field when most are required.
+- A file drop zone reacts to a dragged file, shows its preview or name and size, and keeps an ordinary file button.
 
 ## 7. Filters and navigation
 
@@ -139,7 +154,7 @@ For the designer and the engineer. Answer each yes or no; a no needs a fix or a 
 5. Does the triggering control react within 0.1 s, and does a content indicator wait 300 ms and then stay 500 ms?
 6. When a filter, tab or page changes, does the old data stay visible and marked as updating?
 7. Does motion show only what changed, within the durations of section 4, and honour `prefers-reduced-motion`?
-8. Does the screen meet WCAG 2.2 AA: contrast, focus, 24 px targets (44 px on touch), keyboard, labels, `lang`, not colour alone, and hover content per 1.4.13?
+8. Does the screen meet WCAG 2.2 AA: contrast, focus, target size, keyboard, labels, `lang`, not colour alone, and hover content per 1.4.13; and, beyond AA, do small controls get the touch area of section 5?
 9. Is there an alternative to every drag gesture?
 10. Are forms validated on submit, with messages next to fields, a focused error summary, an "Error:" title and the entered data kept?
 11. Do filter, tab and pagination state live in the URL, with active filters as chips, "Clear all" and a result count?
@@ -149,3 +164,4 @@ For the designer and the engineer. Answer each yes or no; a no needs a fix or a 
 15. Is stored multilingual content one source field plus translations, with a visible missing-translation state?
 16. For a terminal: are TTY, `NO_COLOR` and non-TTY output handled, and does the first output appear within 100 ms?
 17. Does the detailed Vercel checklist show no unresolved MUST item (the overrides in section 0 win)?
+18. On a phone, does the screen pass the check under Phone density (section 2)?
