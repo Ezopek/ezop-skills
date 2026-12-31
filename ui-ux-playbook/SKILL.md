@@ -21,7 +21,7 @@ Precedence: the task brief and the product's existing design system win; then th
 
 - Contrast threshold is WCAG 2.2 AA. Vercel's "prefer APCA over WCAG 2" is advisory only.
 - After a failed submit, focus goes to the error summary (GOV.UK), not to the first invalid field as the Vercel copy says.
-- Its "mobile ≥44px" hit-target MUST is not a requirement here; section 5 has the touch-size rule.
+- Section 5 replaces its whole hit-target MUST, both the 24px and the "mobile ≥44px" parts.
 
 ## 1. Process and anti-generic design
 
@@ -50,7 +50,7 @@ Content is the main thing; everything around it is small.
 
 - Compare two or three good, current apps of the same kind (body text, line and row height, chrome share); stay near them unless the brief says otherwise.
 - Starting scale for tools and messaging, CSS px: body 14-15 on about 20 px lines, secondary text 12-13, visible buttons and inputs about 32-40 high. This playbook's own, deliberately compact: below Material 3's 16 body large, the 17 pt iOS default body and Material's 56 dp text field (Compose Material 3; Apple HIG).
-- 16 px applies only to text inside a web form field, against iOS Safari zoom (Vercel).
+- On mobile, text inside a web form field is at least 16 px, against iOS Safari zoom (Vercel); this minimum does not apply to other text.
 - Use scalable units (`rem` on the web): people who need larger text set it in their browser or system; do not enlarge this scale for them.
 - When content does not fit, cut or group it (section 7); do not cram or shrink below this scale.
 - Check at 360 x 800 CSS px (this playbook's own numbers): fixed chrome at rest (header, tabs, composer, bars) takes at most about a quarter of the height; state how many lines of real content show, beside the comparison apps' count. A growing input stops at a limit, then scrolls inside itself.
