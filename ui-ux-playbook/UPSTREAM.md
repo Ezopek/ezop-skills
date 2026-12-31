@@ -8,7 +8,7 @@ This folder ships two upstream texts. One is a byte-for-byte copy; the other is 
 - Pinned commit: `434b7f91364665f2f733b310ec54809bf8f37937` (2026-10-05)
 - License: MIT. The upstream `LICENSE` is shipped as `LICENSE-web-interface-guidelines.txt`, byte for byte (sha256 `6cd1609c9c12233507cdd2ce0d32e9a721e3c27494951be06b90090deeeb7af2`). Keep it when redistributing.
 - Upstream file used: AGENTS.md, sha256 `35411b4a2dcfa651fd33706a92cc860947364b521643107fbf3116abe3826d44`.
-- Ships as `references/web-interface-guidelines.md`, unchanged. The overrides of this skill (contrast threshold, loading timings and touch target size) are written in `SKILL.md`, not in the copy.
+- Ships as `references/web-interface-guidelines.md`, unchanged. The overrides of this skill (contrast threshold, loading timings, touch target size and input text size) are written in `SKILL.md`, not in the copy.
 
 ## 2. Anthropic `frontend-design` (adapted)
 
