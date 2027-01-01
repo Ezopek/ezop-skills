@@ -86,7 +86,7 @@ One toolchanger printer, 0.4 mm nozzle, PETG part, PLA top, one print each.
 - Worked: own snake with a closed plate (section 3.1), 3 PETG + 3 PLA, blunt plate ends, all PLA at 30 mm/s (about the volume per second of the earlier good prints). The PLA lay flat and came off by hand without tools; no PLA seen on the part, no visible sag, round holes. Part lines were slightly wavy near their ends, with narrow gaps.
 - Speed and support shape changed together, so speed is the likely cause, not a proven one. With thicker layers, hold the interface material's **volume per second**, not its mm/s: 40 mm/s at 0.2 mm is about 27 mm/s at 0.3 mm.
 
-**Supports that start on a 45° slope of the model**, three variants, supports 5-8 mm tall, all stood:
+**Supports that start on a 45° slope of the model**, three variants at 0.2 mm layers, supports 5-8 mm tall, all stood:
 
 | Under the support | Removal | Result |
 |---|---|---|
