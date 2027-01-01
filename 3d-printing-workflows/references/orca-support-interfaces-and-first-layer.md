@@ -102,7 +102,7 @@ One toolchanger printer, 0.4 mm nozzle, PETG part, PLA top, one print each.
 
 ### Overhangs printed in the air (no support), one trial
 
-Tool: the OrcaSlicer plugin `AnteDfff5/Non-Planar-OrcaSlicer-Plugin` 0.1.6, mode "Overhangs". Despite the name, the unsupported layer is an ordinary flat layer, laid line against line at about 2 mm/s. Read third-party plugin code before running it.
+Tool: the OrcaSlicer plugin `AnteDfff5/Non-Planar-OrcaSlicer-Plugin` 0.1.6 (needs OrcaSlicer 2.5.1 or newer, per its README), mode "Overhangs". Despite the name, the unsupported layer is an ordinary flat layer, laid line against line at about 2 mm/s. Read third-party plugin code before running it.
 
 Printed: three PETG shelves (24 mm wide, 12 mm overhang, 3 mm thick, underside 12 mm up; 0.2 mm layers, 0.4 mm nozzle, fan 100 % on the lines in the air): arcs, waves and, for comparison, a two-material support (2 PETG + 2 PLA layers, PLA at 40 mm/s).
 

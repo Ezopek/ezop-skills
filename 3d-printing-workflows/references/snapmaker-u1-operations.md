@@ -14,13 +14,23 @@ Seen working once on stock firmware 1.5.x (2027-01-01). This is printer control:
 
 1. Check the file: filament types and order, and the interface material's printed speed in the G-code. One sliced file had the PLA interface at 80 mm/s, the speed of an earlier failed print, and was slowed to 40 mm/s before the start (`orca-support-interfaces-and-first-layer.md` section 2).
 2. Upload with `POST /server/files/upload`, `root=gcodes`, `print=false`; download it back and compare SHA-256; read `/server/files/metadata`.
-3. Nothing picks the heads by itself on this path: give the mapping at the start, sending this macro through `POST /printer/gcode/script`:
+3. Nothing picks the heads by itself on this path: give the mapping at the start, as zero-based `[file filament, physical head]` pairs. With file filament 0 (PETG) loaded in E2 and file filament 1 (PLA) in E1 it is `[[0, 1], [1, 0]]`.
+   - Simpler, try first (we have not called it ourselves yet): the JSON-RPC method `server.files.start_local_print` over `/websocket` (it is not offered over plain HTTP), with `path` (the file name) and `options`:
 
-   ```text
-   SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME="..." MAP_TABLE="[[file filament, physical head], ...]" BED_LEVEL="1" TIME_LAPSE_CAMERA="1" FLOW_CALIBRATE="0" ...
-   ```
+     ```json
+     {"map_table": [[0, 1], [1, 0]], "bed_level": 1, "time_lapse_camera": 1, "flow_calibrate": 0, "flow_calibrate_extruders": [], "end_unload_filament": [0, 0, 0, 0]}
+     ```
 
-   Both numbers are zero-based: with file filament 0 (PETG) loaded in E2 and file filament 1 (PLA) in E1, `MAP_TABLE` is `[[0, 1], [1, 0]]`. The other parameters (temperatures, filament types, flow ratios, line width, used grams and so on) come from the file's metadata. The list is firmware-dependent, so take the full set of parameter names from the command logged for the last touchscreen start (`/server/gcode_store` or the Klipper log), not from memory. Inference, not tested: Moonraker's plain print start does not set this mapping.
+     It refuses when the printer is busy and fills in every other macro parameter from the file's metadata, in the right format. Read in [Snapmaker's Moonraker source](https://github.com/Snapmaker/u1-moonraker) at `ed7b375` (`moonraker/components/snapmakercloud.py`, `klippy_apis.py`); the printer's `moonraker.log` for the operator's own starts matches.
+   - Seen working: this macro through `POST /printer/gcode/script`:
+
+     ```text
+     SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME="..." MAP_TABLE="[[0, 1], [1, 0]]" BED_LEVEL="1" TIME_LAPSE_CAMERA="1" FLOW_CALIBRATE="0" ...
+     ```
+
+     Here the caller fills in the other parameters (temperatures, filament types, flow ratios, line width, used grams and so on) from the file's metadata. Take names and value formats from the command logged for the last touchscreen start (`/server/gcode_store` or the Klipper log), not from memory: they depend on the firmware, and for example `filament_type` is semicolon-separated in the metadata but a list in the macro.
+
+   Moonraker's plain `/printer/print/start` sends only `SDCARD_PRINT_FILE FILENAME=...`, without a mapping (read in the same source).
 4. Verify after the start: `print_stats` state and file name, `print_task_config.extruder_map_table` and `extruders_used`, and that the expected head heats. Do not repeat a timed-out request before checking this.
 5. Follow the print: a camera picture every 15 s, with a look after the third layer, at the first risky layer and at the end.
 
