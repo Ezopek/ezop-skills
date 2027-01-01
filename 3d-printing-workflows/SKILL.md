@@ -40,12 +40,12 @@ These stay in force for every task; case detail lives in the references.
 | Nozzle swap, line width, flow limits, Orca `Nozzle volume`; verifying a slicer setting; auditing a 3MF project or G-code | `references/slicer-semantics-and-evidence.md` |
 | General FDM material, slicer and diagnostic baseline; pressure-advance and flow calibration | `references/fdm-material-and-diagnostics.md` |
 | Seam gaps or pits, short-hop retraction, Z-hop, sparse-infill scrape | `references/orca-seam-retraction-and-scrape.md` (analysers: `scripts/`) |
-| First-layer colour, PLA/PETG support interfaces, support under a flat raised underside, tree supports, support roots, painted-top opacity; slicing own breakaway supports (fins) | `references/orca-support-interfaces-and-first-layer.md` |
+| First-layer colour, PLA/PETG support interfaces, support under a flat raised underside, tree supports, support roots, painted-top opacity; slicing own breakaway supports (fins); arc and wave overhangs printed in the air | `references/orca-support-interfaces-and-first-layer.md` |
 | Slicer forks, profile migration, build hosts, Linux runtime and input problems | `references/slicer-forks-builds-and-runtime.md` |
 | Automated project and G-code audit reports | `references/orca-audit-tooling.md` |
 | Printer purchase, multicolour architectures, prime tower principles | `references/multicolor-printer-architecture.md` |
 | Networked printer control, observation, remote services | `references/printer-control-and-safety.md` |
-| Snapmaker U1 operations: probes, runout recovery, toolchange wait, bed mesh, Extended firmware, timelapse | `references/snapmaker-u1-operations.md` |
+| Snapmaker U1 operations: probes, starting a print over the API, runout recovery, toolchange wait, bed mesh, Extended firmware, timelapse | `references/snapmaker-u1-operations.md` |
 | Snapmaker U1 Wi-Fi, wired fallback, firmware staging | `references/snapmaker-u1-network-and-firmware.md` |
 | Snapmaker U1 prime tower, pressure advance, enclosure, package audit | `references/snapmaker-u1-multicolor-tuning.md` |
 | Spoolman inventory, OpenRFID or OpenSpool tags | `references/filament-inventory-and-rfid.md` |

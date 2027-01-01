@@ -27,6 +27,7 @@ Keep these distinct: **top interface** (under overhangs), **bottom interface** (
 
 - **Default: slicer supports with the top in the other material** (settings below), for a PETG part, or a PLA part whose underside must be flat.
 - **Alternative: an own drawn support**, a snake wall with a closed plate of 3 body-material layers and 4 top-material layers, for shapes the slicer handles badly or when its single base layer shows (a soluble-marked interface filament gives the slicer two, below). Geometry: `cad-modeling-and-reverse-engineering` skill (design and fit gates, breakaway walls); slicing it: section 3.1.
+- **No support**, lines laid in the air as arcs or waves: only where a support cannot be reached or removed and 1-1.5 mm of error at the edge is acceptable (one trial, "Overhangs printed in the air" below).
 - **PETG part with a PLA top** came out clean. **PLA part with a PETG top** works and releases too, but was dirtier in the one print made: for a PLA part use a PETG top only when the underside must be flat, otherwise plain PLA breakaway support.
 
 **Printed**, both supports side by side:
@@ -64,7 +65,7 @@ In the preview, check by filament which layers got which material, and follow th
 
 ### Which layers get which material
 
-Read in the [2.5.4 source](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.5.4/src/libslic3r/Support/SupportParameters.hpp) and sliced. Printed: 1 + 3 (body + interface, the shelf above), and with the soluble mark 2 + 2 and 2 + 4 (below); other counts not printed.
+Read in the [2.5.4 source](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.5.4/src/libslic3r/Support/SupportParameters.hpp) and sliced. Printed: 1 + 3 (body + interface, the shelf above), and with the soluble mark 2 + 2 and, in a failed attempt, 2 + 4 (below); other counts not printed.
 
 - With different body and interface filaments and at least two interface layers, exactly **one** layer, the one furthest from the model, is in the body material; it takes the interface density, so it is solid with `support_interface_spacing=0`, as here. A higher `support_interface_top_layers` only adds interface material. With one layer there is no body-material layer. Some PLA inside a three-layer dense interface is therefore not proof that PETG was skipped.
 - Exception: the interface filament is marked **Soluble material** (`filament_soluble`, filament settings, advanced mode), the body filament is not, and the top Z distance is 0. The body-material count is then min(layers / 2, 2), rounded down: 4 = 2 + 2, 5 = 2 + 3, 8 = 2 + 6 (body + interface). Use a separate copy of the filament profile for this. Three body-material layers are not reachable this way.
@@ -84,7 +85,7 @@ One toolchanger printer, 0.4 mm nozzle, PETG part, PLA top, one print each.
 
 - Failed: slicer supports tapering to a sharp tip, 2 PETG + 4 PLA, PLA at 80 mm/s. The first PLA layers tore off the PETG and the print was stopped. The PETG body layers were fine.
 - Worked: own snake with a closed plate (section 3.1), 3 PETG + 3 PLA, blunt plate ends, all PLA at 30 mm/s (about the volume per second of the earlier good prints). The PLA lay flat and came off by hand without tools; no PLA seen on the part, no visible sag, round holes. Part lines were slightly wavy near their ends, with narrow gaps.
-- Speed and support shape changed together, so speed is the likely cause, not a proven one. With thicker layers, hold the interface material's **volume per second**, not its mm/s: 40 mm/s at 0.2 mm is about 27 mm/s at 0.3 mm.
+- Speed and support shape changed together, so speed is the likely cause, not a proven one. With thicker layers, hold the interface material's **volume per second**, not its mm/s: at a similar line width, 40 mm/s at 0.2 mm is about 27 mm/s at 0.3 mm.
 
 **Supports that start on a 45° slope of the model**, three variants at 0.2 mm layers, supports 5-8 mm tall, all stood:
 
@@ -97,7 +98,28 @@ One toolchanger printer, 0.4 mm nozzle, PETG part, PLA top, one print each.
 - On a slope the XY gap adds to the Z gap. Straight down from support to slope, measured in the G-code for Z + XY: 0.2 + 0.35 gave 0.8 mm, 0 + 0.35 gave 0.6, 0.2 + 0.2 gave 0.4, 0 + 0.2 gave 0.2 (of these, only the first and last were printed).
 - Short PETG hairs sat on one corner edge of the slope. The aligned seam was there, and there the nozzle entered the part from the support every time (64 of 64 on the sample measured, with retraction). Inference: strings from the support to the seam corner. Moving the seam to another face is the suggested cure, not printed.
 
-**Limits** of the printed results: one toolchanger printer, one PETG/PLA pair, 0.4 mm nozzle. The shelf: 0.2 mm layers, 21 × 23 mm, underside 8 mm above the bed. Each cell of its printed table is one judged print (the PETG-part plate ran twice, both completed, and the closed plate had also done well on an earlier one). Larger areas, arcs, small islands and supports standing on the model have now been printed, but each only once. The one large interface on slicer supports failed; the large success is the drawn closed plate. Two materials with an underside higher than 8 mm are untested. The operator recalls an earlier PETG-body, PLA-top setup that did not hold, settings unknown.
+**Limits** of the printed results: one toolchanger printer, one PETG/PLA pair, 0.4 mm nozzle. The shelf: 0.2 mm layers, 21 × 23 mm, underside 8 mm above the bed. Each cell of its printed table is one judged print (the PETG-part plate ran twice, both completed, and the closed plate had also done well on an earlier one). Larger areas, arches, small islands and supports standing on the model have now been printed, but each only once. The one large interface on slicer supports failed; the large success is the drawn closed plate. Two materials with the underside 12 mm up were printed once (the comparison shelf of the trial below); higher is untested. The operator recalls an earlier PETG-body, PLA-top setup that did not hold, settings unknown.
+
+### Overhangs printed in the air (no support), one trial
+
+Tool: the OrcaSlicer plugin `AnteDfff5/Non-Planar-OrcaSlicer-Plugin` 0.1.6, mode "Overhangs". Despite the name, the unsupported layer is an ordinary flat layer, laid line against line at about 2 mm/s. Read third-party plugin code before running it.
+
+Printed: three PETG shelves (24 mm wide, 12 mm overhang, 3 mm thick, underside 12 mm up; 0.2 mm layers, 0.4 mm nozzle, fan 100 % on the lines in the air): arcs, waves and, for comparison, a two-material support (2 PETG + 2 PLA layers, PLA at 40 mm/s).
+
+- Both unsupported shelves completed, with no holes or fallen lines. The first layer in the air was straight; the free edge curled upward once 3-4 layers lay on it, then stayed stable on the camera pictures. The nozzle levels the top, so the error is missing thickness on the underside.
+- Missing thickness from side photos (about ±0.3 mm): arcs about 1 mm at the corner and little at mid-edge; waves about 1.5 mm at the corner and 1 mm at mid-edge.
+- Look: arcs have clear ridges, fan patterns with seams where they meet, small blobs on the free edge and one loose strand; waves have more even, nearly straight lines. The supported shelf was flat, with no visible curl or PLA.
+
+From slicing only (PLA profile, a 50 × 12 mm shelf); it saves material and support removal, not time:
+
+| Underside height | Arcs | With a support |
+|---|---|---|
+| 8 mm | 62 min, 4.2 g | 19 min, 6.1 g |
+| 60 mm | 87 min, 14.3 g | 53 min, 23.5 g |
+
+**Pitfall of plugin 0.1.6:** it appends a `G1 Z...` line (comment `non-planar: final height`) at the very end of the file, after the end macro. On the U1 `PRINT_END` turns the motors off, so the printer raises "Must home Z axis first" and records a finished print as `cancelled`; the part is fine. Remove that last line from the sliced file before printing.
+
+Not tested: strength, longer overhangs, curved (truly non-planar) layers, which need the real clearance of the print head.
 
 ### Other controls
 
