@@ -109,6 +109,7 @@ Printed: three PETG shelves (24 mm wide, 12 mm overhang, 3 mm thick, underside 1
 - Both unsupported shelves completed, with no holes or fallen lines. The first layer in the air was straight; the free edge curled upward once 3-4 layers lay on it, then stayed stable on the camera pictures. The nozzle levels the top, so the error is missing thickness on the underside.
 - Missing thickness from side photos (about ±0.3 mm): arcs about 1 mm at the corner and little at mid-edge; waves about 1.5 mm at the corner and 1 mm at mid-edge.
 - Look: arcs have clear ridges, fan patterns with seams where they meet, small blobs on the free edge and one loose strand; waves have more even, nearly straight lines. The supported shelf was flat, with no visible curl or PLA.
+- By hand: both unsupported shelves, held in pliers, neither broke nor gave under hard finger pressure, up or down (no load measured). The comparison shelf's support came off by hand: a little force, then it popped off.
 
 From slicing only (PLA profile, a 50 × 12 mm shelf); it saves material and support removal, not time:
 
@@ -119,7 +120,7 @@ From slicing only (PLA profile, a 50 × 12 mm shelf); it saves material and supp
 
 **Pitfall of plugin 0.1.6:** it appends a `G1 Z...` line (comment `non-planar: final height`) at the very end of the file, after the end macro. On the U1 `PRINT_END` turns the motors off, so the printer raises "Must home Z axis first" and records a finished print as `cancelled`; the part is fine. Remove that last line from the sliced file before printing.
 
-Not tested: strength, longer overhangs, curved (truly non-planar) layers, which need the real clearance of the print head.
+Not tested: measured strength, longer overhangs, curved (truly non-planar) layers, which need the real clearance of the print head.
 
 ### Other controls
 
