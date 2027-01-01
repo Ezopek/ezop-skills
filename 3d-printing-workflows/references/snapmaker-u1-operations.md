@@ -8,6 +8,32 @@ Vendor, firmware and slicer specifics from sessions on stock firmware 1.5.x and 
 - User-facing heads are **E1 to E4**; Klipper uses zero-based names. `e0` or `extruder` is E1, `e1` or `extruder1` is E2, `e2` is E3, `e3` is E4. `filament_detect.info` entries follow the same zero-based order (`info[3]` is E4). State both names in any result and never report internal `e3` as physical E3.
 - For a job started through the touchscreen or Fluidd, do not infer the physical tool from raw slicer `T0` to `T3`: the start UI can remap logical filament indexes to loaded physical heads. Read the logged `SDCARD_PRINT_FILE_WITH_PARAMETERS ... MAP_TABLE` (for example `[[0, 3]]` sends logical filament 0 to E4).
 
+### Starting a print without the touchscreen
+
+Seen working once on stock firmware 1.5.x (2027-01-01). This is printer control: only on the operator's request for that print, after the idle check of `printer-control-and-safety.md` section 1 and with the bed confirmed clear. The camera cannot see a lowered bed, so then the operator confirms it. The start G-code runs its own foreign-object check on the bed, which is no replacement.
+
+1. Check the file: filament types and order, and the interface material's printed speed in the G-code. One sliced file had the PLA interface at 80 mm/s, the speed of an earlier failed print, and was slowed to 40 mm/s before the start (`orca-support-interfaces-and-first-layer.md` section 2).
+2. Upload with `POST /server/files/upload`, `root=gcodes`, `print=false`; download it back and compare SHA-256; read `/server/files/metadata`.
+3. Nothing picks the heads by itself on this path: give the mapping at the start, as zero-based `[file filament, physical head]` pairs. With file filament 0 (PETG) loaded in E2 and file filament 1 (PLA) in E1 it is `[[0, 1], [1, 0]]`.
+   - Simpler, try first (we have not called it ourselves yet): the JSON-RPC method `server.files.start_local_print` over `/websocket` (it is not offered over plain HTTP), with `path` (the file name) and `options`:
+
+     ```json
+     {"map_table": [[0, 1], [1, 0]], "bed_level": 1, "time_lapse_camera": 1, "flow_calibrate": 0, "flow_calibrate_extruders": [], "end_unload_filament": [0, 0, 0, 0]}
+     ```
+
+     It refuses when the printer is busy and fills in every other macro parameter from the file's metadata, in the right format. Read in [Snapmaker's Moonraker source](https://github.com/Snapmaker/u1-moonraker) at `ed7b375` (`moonraker/components/snapmakercloud.py`, `klippy_apis.py`); the printer's `moonraker.log` for the operator's own starts matches.
+   - Seen working: this macro through `POST /printer/gcode/script`:
+
+     ```text
+     SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME="..." MAP_TABLE="[[0, 1], [1, 0]]" BED_LEVEL="1" TIME_LAPSE_CAMERA="1" FLOW_CALIBRATE="0" ...
+     ```
+
+     Here the caller fills in the other parameters (temperatures, filament types, flow ratios, line width, used grams and so on) from the file's metadata. Take names and value formats from the command logged for the last touchscreen start (`/server/gcode_store` or the Klipper log), not from memory: they depend on the firmware, and for example `filament_type` is semicolon-separated in the metadata but a list in the macro.
+
+   Moonraker's plain `/printer/print/start` sends only `SDCARD_PRINT_FILE FILENAME=...`, without a mapping (read in the same source).
+4. Verify after the start: `print_stats` state and file name, `print_task_config.extruder_map_table` and `extruders_used`, and that the expected head heats. Do not repeat a timed-out request before checking this.
+5. Follow the print: a camera picture every 15 s, with a look after the third layer, at the first risky layer and at the end.
+
 ## 2. Extended firmware: remote screen and access toggles
 
 - Verify an Extended install through the firmware-config API status (touchscreen "Firmware Version" usually shows only the base version). Enable the vendor's advanced mode, restart while idle, then require an Extended profile and build plus `klippy_state=ready` before changing features.
@@ -22,7 +48,7 @@ Vendor, firmware and slicer specifics from sessions on stock firmware 1.5.x and 
 
 ## 3. Live filament-runout (Auto-Refill) recovery: the scoped paused-job exception
 
-Use when a running U1 pauses for filament runout instead of switching to a loaded standby toolhead. Investigation during an active or paused print stays read-only until the operator explicitly authorises a resume or remap.
+Use when a running U1 pauses for filament runout instead of switching to a loaded standby toolhead. A successful automatic switch also shows as `paused` for about a minute, so read the state again before taking a first `paused` for the end or for a failed switch (a watcher too). Investigation during an active or paused print stays read-only until the operator explicitly authorises a resume or remap.
 
 Read-only diagnosis:
 1. Identify the printer (section 1). Query live state: `print_stats`, `pause_resume`, `virtual_sdcard`, `toolhead`, `print_task_config`, `filament_detect`, the four `filament_motion_sensor eN_filament` objects, `gcode_macro INNER_RESUME` and all four extruders.
